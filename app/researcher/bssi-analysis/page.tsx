@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase-client";
 import { ResearcherBreadcrumb } from "@/app/researcher/_components/ResearcherBreadcrumb";
+import { AnalysisDatasetContext } from "@/app/researcher/_components/AnalysisDatasetContext";
 
 type Domain = {
   label: string;
@@ -219,6 +220,17 @@ export default function BssiAnalysisPage() {
             <p>{data.framework_note}</p>
           </div>
         )}
+
+        <AnalysisDatasetContext
+          source={{
+            kind: "unlinked",
+            artifact: "Frozen Phase 4 pipeline artifact",
+            note: "Not yet linked to a canonical mst_datasets row; BSSI has no per-dataset run yet.",
+          }}
+          method="BSSM"
+          methodLabel="Target Model"
+          labelValidity={data?.label_validity}
+        />
 
         {fetchError && (
           <div className="rounded-2xl border border-red-200 bg-red-50 px-6 py-5 text-center">

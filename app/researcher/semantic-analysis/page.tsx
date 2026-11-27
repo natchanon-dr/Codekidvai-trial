@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase-client";
 import { ResearcherBreadcrumb } from "@/app/researcher/_components/ResearcherBreadcrumb";
+import { AnalysisDatasetContext } from "@/app/researcher/_components/AnalysisDatasetContext";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -249,6 +250,16 @@ export default function SemanticAnalysisPage() {
             <NbBadge label="NB12 Embeddings"  ready={nb.nb12} />
           </div>
         </div>
+
+        <AnalysisDatasetContext
+          source={{
+            kind: "unlinked",
+            artifact: "Frozen NB10–NB12 notebook artifacts",
+            note: "Not yet linked to a canonical mst_datasets row, so these results do not belong to any dataset listed on the other Analysis pages.",
+          }}
+          method="SVM / XGBoost"
+          methodLabel="Target Models"
+        />
 
         {/* Status banner */}
         {dataError ? (
