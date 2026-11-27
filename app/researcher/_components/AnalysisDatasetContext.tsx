@@ -104,7 +104,6 @@ function SourceFields({ source }: { source: AnalysisContextSource }) {
             <span className="text-xs font-bold text-amber-700">Not linked</span>
           </div>
           <Field label="Data Source" value={source.artifact} />
-          <span className="text-[11px] text-amber-700 italic max-w-md">{source.note}</span>
         </>
       );
   }
@@ -119,6 +118,9 @@ export function AnalysisDatasetContext({ source, method, methodLabel = "Method",
       <SourceFields source={source} />
       <Field label={methodLabel} value={method} />
       {labelValidity && source.kind !== "dataset" && <Field label="Label Validity" value={labelValidity} mono />}
+      {source.kind === "unlinked" && (
+        <span className="basis-full text-[11px] text-amber-700 italic">{source.note}</span>
+      )}
     </div>
   );
 }
