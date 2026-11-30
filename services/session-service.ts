@@ -39,11 +39,13 @@ export async function startLearningSession(params: {
   return data as LearningSession;
 }
 
-export async function markAssignmentInProgress(params: { task_id: string; profile_id: string }): Promise<void> {
+// Scoped to one assignment: matching on task_id + profile_id alone marked the
+// task "in_progress" in every batch that contains it.
+export async function markAssignmentInProgress(params: { assignment_id: string; profile_id: string }): Promise<void> {
   const { error } = await supabase
     .from("trn_task_assignments")
     .update({ status: "in_progress", started_at: new Date().toISOString() })
-    .eq("task_id", params.task_id)
+    .eq("assignment_id", params.assignment_id)
     .eq("profile_id", params.profile_id)
     .eq("status", "assigned");
   if (error) throw error;

@@ -8,6 +8,7 @@ import {
   insertServerAttempt,
   insertServerEvent,
   calculateDurationFromStart,
+  getBatchPolicy,
 } from "@/lib/server-dataset-utils";
 import type { ScoringRubric } from "@/types/dataset";
 
@@ -30,6 +31,27 @@ export async function POST(request: NextRequest) {
       { session_id: sessionId, profile_id: profile.profile_id, task_id: taskId },
       userClient,
     );
+    // The submission is keyed by batch_id from the request body; it must be the
+    // batch this session was opened for, or the answer lands in the wrong set.
+    if (session.batch_id && session.batch_id !== batchId) {
+      return NextResponse.json({ error: "Session does not belong to this set." }, { status: 400 });
+    }
+
+    const { data: existingSubmission } = await userClient
+      .from("trn_submissions")
+      .select("submission_id, review_status")
+      .eq("profile_id", profile.profile_id)
+      .eq("batch_id", batchId)
+      .eq("task_id", taskId)
+      .maybeSingle();
+
+    // Single-attempt sets (exams by default) accept exactly one submission.
+    // Without this check a resubmit silently overwrote the first answer.
+    const policy = await getBatchPolicy(batchId, userClient);
+    if (existingSubmission && !policy.allowMultipleAttempts) {
+      return NextResponse.json({ error: "This set allows only one submission." }, { status: 409 });
+    }
+
     // Task metadata is published content — read with admin client so RLS on mst_tasks doesn't block students
     const task = await getPublishedTaskForScoring(taskId);
     const result = await scoreTask({ task, answer_text: answerText, answer_json: answerJson });
@@ -64,11 +86,24 @@ export async function POST(request: NextRequest) {
       userClient,
     );
 
-    // Compute session-level stats from all attempts
+    // Task-level stats across ALL of this learner's sessions on the task in
+    // this batch — a learner may run in one session and submit in a later one.
+    // Previously only the submitting session was counted.
+    const { data: taskSessions } = await userClient
+      .from("trn_learning_sessions")
+      .select("session_id, started_at")
+      .eq("profile_id", profile.profile_id)
+      .eq("task_id", taskId)
+      .eq("batch_id", batchId);
+    const sessionStart = new Map(
+      (taskSessions ?? []).map((ts) => [ts.session_id as string, ts.started_at as string]),
+    );
+    sessionStart.set(sessionId, session.started_at as string);
+
     const { data: attempts } = await userClient
       .from("trn_attempts")
-      .select("attempt_type, is_correct, created_at")
-      .eq("session_id", sessionId)
+      .select("session_id, attempt_type, is_correct, created_at")
+      .in("session_id", [...sessionStart.keys()])
       .order("created_at", { ascending: true });
 
     const allAttempts = attempts ?? [];
@@ -76,19 +111,14 @@ export async function POST(request: NextRequest) {
     const totalAttemptCount = allAttempts.length;
     const firstCorrect = allAttempts.find((a) => a.is_correct);
     const firstCorrectAt = firstCorrect?.created_at ?? null;
-    const timeToFirstCorrectSec = firstCorrectAt
+    // Measured from the start of the session in which the first correct
+    // attempt happened, so days between sessions are not counted as work time.
+    const firstCorrectSessionStart = firstCorrect ? sessionStart.get(firstCorrect.session_id as string) : undefined;
+    const timeToFirstCorrectSec = firstCorrectAt && firstCorrectSessionStart
       ? Math.round(
-          (new Date(firstCorrectAt).getTime() - new Date(session.started_at).getTime()) / 1000,
+          (new Date(firstCorrectAt).getTime() - new Date(firstCorrectSessionStart).getTime()) / 1000,
         )
       : null;
-
-    const { data: existingSubmission } = await userClient
-      .from("trn_submissions")
-      .select("review_status, review_score, teacher_feedback, reviewed_by, reviewed_at")
-      .eq("profile_id", profile.profile_id)
-      .eq("batch_id", batchId)
-      .eq("task_id", taskId)
-      .maybeSingle();
 
     const reviewStatus =
       existingSubmission?.review_status === "reviewed" ||
@@ -169,7 +199,10 @@ export async function POST(request: NextRequest) {
         .eq("profile_id", profile.profile_id);
     }
 
-    return NextResponse.json({ ...result, execution_time_ms: executionTimeMs, session_status: "completed" });
+    if (!policy.showRunFeedback) {
+      return NextResponse.json({ feedback_hidden: true, execution_time_ms: executionTimeMs, session_status: "completed" });
+    }
+    return NextResponse.json({ ...result, feedback_hidden: false, execution_time_ms: executionTimeMs, session_status: "completed" });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Submit failed." },

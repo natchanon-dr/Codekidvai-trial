@@ -1,6 +1,7 @@
 import { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import type { ScoreResult, ScoringRubric, RubricCriterionScore } from "@/types/dataset";
+import { BATCH_POLICY_COLUMNS, resolveBatchPolicy, type BatchPolicyRow, type EffectiveBatchPolicy } from "@/lib/batch-policy";
 
 export function normalizeAnswer(value: string): string {
   return value.trim().replace(/;$/g, "").replace(/\s+/g, " ").toLowerCase();
@@ -228,22 +229,67 @@ export async function insertRubricScores(params: {
   if (insertError) throw new Error(insertError.message);
 }
 
-export async function getNextAttemptNo(sessionId: string, client?: SupabaseClient): Promise<number> {
-  const { count, error } = await db(client)
-    .from("trn_attempts")
-    .select("attempt_id", { count: "exact", head: true })
-    .eq("session_id", sessionId);
+// ---------------------------------------------------------------------------
+// Ordering for trn_attempts.attempt_no and trn_event_logs.event_order.
+// Both columns are UNIQUE per session (migration 001). The next number is
+// max + 1 (count + 1 reused numbers after gaps), and an insert that loses a
+// race to a concurrent writer — the client, another route, or the
+// insert_block_event RPC — hits the unique constraint and is retried with a
+// fresh number instead of failing the student's action.
+// ---------------------------------------------------------------------------
+
+const UNIQUE_VIOLATION = "23505";
+const MAX_ORDER_RETRIES = 5;
+
+async function nextSequenceNumber(
+  table: "trn_attempts" | "trn_event_logs",
+  column: "attempt_no" | "event_order",
+  sessionId: string,
+  client?: SupabaseClient,
+): Promise<number> {
+  const { data, error } = await db(client)
+    .from(table)
+    .select(column)
+    .eq("session_id", sessionId)
+    .order(column, { ascending: false })
+    .limit(1);
   if (error) throw new Error(error.message);
-  return (count ?? 0) + 1;
+  const top = (data?.[0] as Record<string, number> | undefined)?.[column];
+  return (typeof top === "number" ? top : 0) + 1;
+}
+
+async function insertWithNextNumber(
+  table: "trn_attempts" | "trn_event_logs",
+  column: "attempt_no" | "event_order",
+  sessionId: string,
+  row: Record<string, unknown>,
+  client?: SupabaseClient,
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    const n = await nextSequenceNumber(table, column, sessionId, client);
+    const { error } = await db(client).from(table).insert({ ...row, [column]: n });
+    if (!error) return;
+    if (error.code !== UNIQUE_VIOLATION || attempt >= MAX_ORDER_RETRIES) throw new Error(error.message);
+  }
+}
+
+export async function getNextAttemptNo(sessionId: string, client?: SupabaseClient): Promise<number> {
+  return nextSequenceNumber("trn_attempts", "attempt_no", sessionId, client);
 }
 
 export async function getNextEventOrder(sessionId: string, client?: SupabaseClient): Promise<number> {
-  const { count, error } = await db(client)
-    .from("trn_event_logs")
-    .select("event_id", { count: "exact", head: true })
-    .eq("session_id", sessionId);
+  return nextSequenceNumber("trn_event_logs", "event_order", sessionId, client);
+}
+
+export async function getBatchPolicy(batchId: string | null, client?: SupabaseClient): Promise<EffectiveBatchPolicy> {
+  if (!batchId) return resolveBatchPolicy(null);
+  const { data, error } = await db(client)
+    .from("mst_experiment_batches")
+    .select(BATCH_POLICY_COLUMNS)
+    .eq("batch_id", batchId)
+    .maybeSingle<BatchPolicyRow>();
   if (error) throw new Error(error.message);
-  return (count ?? 0) + 1;
+  return resolveBatchPolicy(data ?? null);
 }
 
 export function calculateDurationFromStart(startedAt: string): number {
@@ -263,20 +309,17 @@ export async function insertServerEvent(
   client?: SupabaseClient,
 ) {
   const c = db(client);
-  const eventOrder = await getNextEventOrder(params.session_id, client);
   const now = new Date().toISOString();
-  const { error } = await c.from("trn_event_logs").insert({
+  await insertWithNextNumber("trn_event_logs", "event_order", params.session_id, {
     session_id: params.session_id,
     profile_id: params.profile_id,
     task_id: params.task_id,
-    event_order: eventOrder,
     event_type: params.event_type,
     event_value: params.event_value ?? null,
     duration_from_start: params.duration_from_start ?? null,
     metadata_json: params.metadata_json ?? null,
     event_time: now,
-  });
-  if (error) throw new Error(error.message);
+  }, client);
 
   await c.from("trn_learning_sessions").update({ last_event_at: now }).eq("session_id", params.session_id);
 }
@@ -297,13 +340,10 @@ export async function insertServerAttempt(
   },
   client?: SupabaseClient,
 ) {
-  const c = db(client);
-  const attemptNo = await getNextAttemptNo(params.session_id, client);
-  const { error } = await c.from("trn_attempts").insert({
+  await insertWithNextNumber("trn_attempts", "attempt_no", params.session_id, {
     session_id: params.session_id,
     profile_id: params.profile_id,
     task_id: params.task_id,
-    attempt_no: attemptNo,
     attempt_type: params.attempt_type,
     answer_text: params.answer_text,
     answer_json: params.answer_json ?? null,
@@ -312,6 +352,5 @@ export async function insertServerAttempt(
     error_type: params.error_type ?? null,
     error_message: params.error_message ?? null,
     execution_time_ms: params.execution_time_ms ?? null,
-  });
-  if (error) throw new Error(error.message);
+  }, client);
 }

@@ -5,29 +5,41 @@ export function calculateDurationFromStart(startedAt: string): number {
   return Math.max(0, Math.round((Date.now() - new Date(startedAt).getTime()) / 1000));
 }
 
+// event_order is UNIQUE per session and is also written by the server routes
+// and the insert_block_event RPC. Use max + 1 and retry on a unique-violation
+// race instead of the old count + 1, which could collide or reuse numbers.
+const UNIQUE_VIOLATION = "23505";
+const MAX_ORDER_RETRIES = 5;
+
 export async function getNextEventOrder(sessionId: string): Promise<number> {
-  const { count, error } = await supabase
+  const { data, error } = await supabase
     .from("trn_event_logs")
-    .select("event_id", { count: "exact", head: true })
-    .eq("session_id", sessionId);
+    .select("event_order")
+    .eq("session_id", sessionId)
+    .order("event_order", { ascending: false })
+    .limit(1);
   if (error) throw error;
-  return (count ?? 0) + 1;
+  const top = data?.[0]?.event_order;
+  return (typeof top === "number" ? top : 0) + 1;
 }
 
 export async function logLearningEvent(input: EventLogInput): Promise<void> {
-  const eventOrder = await getNextEventOrder(input.session_id);
   const now = new Date().toISOString();
-  const { error } = await supabase.from("trn_event_logs").insert({
-    session_id: input.session_id,
-    profile_id: input.profile_id,
-    task_id: input.task_id,
-    event_order: eventOrder,
-    event_type: input.event_type,
-    event_value: input.event_value ?? null,
-    duration_from_start: input.duration_from_start ?? null,
-    metadata_json: input.metadata_json ?? null,
-    event_time: now,
-  });
-  if (error) throw error;
+  for (let attempt = 1; ; attempt++) {
+    const eventOrder = await getNextEventOrder(input.session_id);
+    const { error } = await supabase.from("trn_event_logs").insert({
+      session_id: input.session_id,
+      profile_id: input.profile_id,
+      task_id: input.task_id,
+      event_order: eventOrder,
+      event_type: input.event_type,
+      event_value: input.event_value ?? null,
+      duration_from_start: input.duration_from_start ?? null,
+      metadata_json: input.metadata_json ?? null,
+      event_time: now,
+    });
+    if (!error) break;
+    if (error.code !== UNIQUE_VIOLATION || attempt >= MAX_ORDER_RETRIES) throw error;
+  }
   await supabase.from("trn_learning_sessions").update({ last_event_at: now }).eq("session_id", input.session_id);
 }
