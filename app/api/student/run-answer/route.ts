@@ -7,6 +7,7 @@ import {
   insertServerAttempt,
   insertServerEvent,
   calculateDurationFromStart,
+  getBatchPolicy,
 } from "@/lib/server-dataset-utils";
 
 export async function POST(request: NextRequest) {
@@ -27,6 +28,11 @@ export async function POST(request: NextRequest) {
       { session_id: sessionId, profile_id: profile.profile_id, task_id: taskId },
       userClient,
     );
+    // Batch rules: exams (and batches with allow_run = false) do not accept runs.
+    const policy = await getBatchPolicy(session.batch_id as string | null, userClient);
+    if (!policy.allowRun) {
+      return NextResponse.json({ error: "Running answers is not allowed in this set." }, { status: 403 });
+    }
     // Task metadata is published content — read with admin client so RLS on mst_tasks doesn't block students
     const task = await getPublishedTaskForScoring(taskId);
     const result = await scoreTask({ task, answer_text: answerText, answer_json: answerJson });
@@ -72,7 +78,13 @@ export async function POST(request: NextRequest) {
       userClient,
     );
 
-    return NextResponse.json({ ...result, execution_time_ms: executionTimeMs });
+    // The attempt and the sql_success / sql_error event above always record
+    // the true result for research. Only the response to the student is
+    // withheld when the set does not give immediate feedback (exam sets).
+    if (!policy.showRunFeedback) {
+      return NextResponse.json({ feedback_hidden: true, execution_time_ms: executionTimeMs });
+    }
+    return NextResponse.json({ ...result, feedback_hidden: false, execution_time_ms: executionTimeMs });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Run failed." },

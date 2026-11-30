@@ -8,12 +8,18 @@ async function getAccessToken(): Promise<string> {
   return session.access_token;
 }
 
+// Exam sets withhold correctness from the student (feedback_hidden = true);
+// the server still records the scored attempt.
+export type RunAnswerResponse =
+  | ({ feedback_hidden: false; execution_time_ms: number } & ScoreResult)
+  | { feedback_hidden: true; execution_time_ms: number };
+
 export async function runAnswerOnServer(params: {
   session_id: string;
   task_id: string;
   answer_text: string;
   answer_json?: Record<string, unknown> | null;
-}): Promise<ScoreResult & { execution_time_ms: number }> {
+}): Promise<RunAnswerResponse> {
   const accessToken = await getAccessToken();
   const response = await fetch("/api/student/run-answer", {
     method: "POST",
@@ -31,7 +37,7 @@ export async function submitAnswerOnServer(params: {
   batch_id: string;
   answer_text: string;
   answer_json?: Record<string, unknown> | null;
-}): Promise<ScoreResult & { execution_time_ms: number; session_status: "completed" }> {
+}): Promise<RunAnswerResponse & { session_status: "completed" }> {
   const accessToken = await getAccessToken();
   const response = await fetch("/api/student/submit-answer", {
     method: "POST",

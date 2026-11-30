@@ -32,7 +32,15 @@ export async function getAssignedTasksForStudent(): Promise<AssignedStudentTask[
   return data as AssignedStudentTask[];
 }
 
-export async function getAssignedTaskForStudent(taskId: string): Promise<AssignedStudentTask | null> {
+// The same task can be assigned in several batches. When the page knows the
+// batch (?batchId=), the assignment for THAT batch must be used; otherwise the
+// session and submission were recorded under whichever batch came first.
+export async function getAssignedTaskForStudent(
+  taskId: string,
+  batchId?: string | null,
+): Promise<AssignedStudentTask | null> {
   const tasks = await getAssignedTasksForStudent();
-  return tasks.find((task) => task.task_id === taskId) ?? null;
+  const forTask = tasks.filter((task) => task.task_id === taskId);
+  if (batchId) return forTask.find((task) => task.batch_id === batchId) ?? null;
+  return forTask[0] ?? null;
 }
