@@ -9,7 +9,7 @@
 // dataset/run browser instead of a model-comparison table. It now calls its
 // own dedicated route, `/api/researcher/model-results`, and renders exactly
 // what that route returns — the frozen Phase 4 model-comparison table, seed
-// stability, and validation checks. No new models (SVM/XGBoost/BSSA) are
+// stability, and validation checks. No new models (SVM/XGBoost/BSSM) are
 // listed here yet since none have been trained — showing them would violate
 // the "do not fabricate results for models that have not yet been trained"
 // rule. This page will grow to the target 8-model architecture only as each
@@ -77,7 +77,7 @@ type Payload = {
 
 const TARGET_MODEL_ORDER = [
   "Dummy", "Logistic Regression", "Random Forest", "TAG-based LR", "LSTM", "GRU",
-  "SVM", "XGBoost", "BSSA (Integrated)", "Traditional Auto Grading",
+  "SVM", "XGBoost", "BSSM", "Traditional Auto Grading",
 ];
 
 function pct(n: number): string {
@@ -99,11 +99,23 @@ function ModelRow({ model }: { model: ModelEntry | null }) {
   );
 }
 
+// Rows with no Phase 4 artifact. TAG (Traditional Auto Grading) is not a
+// trained model: it runs live in Final Result Analysis and predicts a
+// different target (Correct / Incorrect per submission), so it has no row
+// in this at-risk comparison.
+const NOT_IN_TABLE_REASON: Record<string, string> = {
+  "Traditional Auto Grading":
+    "Not a trained model — runs live in Final Result Analysis (Correct / Incorrect per submission), a different target from this at-risk comparison.",
+  BSSM: "Not yet designed — BSSI Features and the BSSM methodology are not locked.",
+};
+
 function NotYetRunRow({ name }: { name: string }) {
   return (
     <tr className="border-b border-[#F1F5F9] bg-[#FAFAFA]">
       <td className="px-3 py-2 font-semibold text-[#94A3B8]">{name}</td>
-      <td colSpan={5} className="px-3 py-2 text-[11px] text-[#94A3B8] italic">Not yet run — no trained model artifact exists.</td>
+      <td colSpan={5} className="px-3 py-2 text-[11px] text-[#94A3B8] italic">
+        {NOT_IN_TABLE_REASON[name] ?? "Not yet run — no trained model artifact exists."}
+      </td>
     </tr>
   );
 }
@@ -284,6 +296,10 @@ export default function ModelResultsPage() {
                 </tbody>
               </table>
               <p className="text-[10px] text-[#94A3B8]">{data.model_comparison.timing_note}</p>
+              <p className="text-[10px] text-amber-700">
+                Source: frozen Phase 4 pilot summary (<code className="font-mono">phase4_ui_summary_v1.json</code>). Research Summary
+                shows a different pipeline run (notebook comparison CSV, different test set) — the two tables are not comparable.
+              </p>
             </section>
 
             <section className="bg-white border border-[#FED7AA] rounded-2xl p-5 space-y-3">

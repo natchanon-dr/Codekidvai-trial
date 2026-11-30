@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase-client";
 import { ResearcherBreadcrumb } from "@/app/researcher/_components/ResearcherBreadcrumb";
+import { AnalysisDatasetContext } from "@/app/researcher/_components/AnalysisDatasetContext";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -92,8 +93,30 @@ function StatCard({ label, value, sub }: { label: string; value: string; sub?: s
   );
 }
 
+// Diverging bar for cosine similarity (range -1..1, shown as -100..100):
+// bars grow left of the centre line for negative values and right for
+// positive ones. Neutral colours — similarity is not a good/bad score.
+function SimilarityBar({ value }: { value: number }) {
+  const v = Math.max(-100, Math.min(100, value));
+  const half = Math.abs(v) / 2;
+  return (
+    <div className="flex items-center gap-2">
+      <div className="relative flex-1 h-2 bg-[#F1F5F9] rounded-full overflow-hidden">
+        <div className="absolute inset-y-0 left-1/2 w-px bg-[#CBD5E1]" />
+        <div
+          className={`absolute inset-y-0 ${v < 0 ? "bg-slate-400" : "bg-sky-500"}`}
+          style={v < 0 ? { right: "50%", width: `${half}%` } : { left: "50%", width: `${half}%` }}
+        />
+      </div>
+      <span className="text-[11px] font-mono text-[#64748B] w-12 text-right">{value.toFixed(1)}</span>
+    </div>
+  );
+}
+
 function ScoreBar({ value, max = 100 }: { value: number; max?: number }) {
-  const pct = Math.min((value / max) * 100, 100);
+  // Clamp to [0, 100]: a negative CSS width is invalid and the browser then
+  // renders the bar at full width.
+  const pct = Math.max(0, Math.min((value / max) * 100, 100));
   const color =
     pct >= 65 ? "bg-emerald-500" :
     pct >= 45 ? "bg-amber-400" : "bg-rose-400";
@@ -239,8 +262,9 @@ export default function SemanticAnalysisPage() {
           <div className="flex-1 min-w-0 space-y-1">
             <h1 className="text-2xl font-bold text-[#0F172A]">Semantic Analysis</h1>
             <p className="text-sm text-[#64748B]">
-              Behavioral proxy features (NB10–NB12): attempt complexity, error clustering,
-              and solution embeddings derived from attempt metadata.
+              Semantic Analysis methods (NB10–NB12): attempt complexity, error clustering,
+              and solution embeddings. The current frozen artifacts are built from attempt
+              metadata (behavioral proxies), not from SQL answer text.
             </p>
           </div>
           <div className="shrink-0 flex flex-wrap gap-1.5 items-center">
@@ -249,6 +273,16 @@ export default function SemanticAnalysisPage() {
             <NbBadge label="NB12 Embeddings"  ready={nb.nb12} />
           </div>
         </div>
+
+        <AnalysisDatasetContext
+          source={{
+            kind: "unlinked",
+            artifact: "Frozen NB10–NB12 notebook artifacts",
+            note: "Not yet linked to a canonical mst_datasets row, so these results do not belong to any dataset listed on the other Analysis pages.",
+          }}
+          method="SVM / XGBoost"
+          methodLabel="Target Models"
+        />
 
         {/* Status banner */}
         {dataError ? (
@@ -448,14 +482,14 @@ export default function SemanticAnalysisPage() {
                 {data.embeddings.dataset_stats.within_task_similarity &&
                   Object.keys(data.embeddings.dataset_stats.within_task_similarity).length > 0 && (
                   <div className="space-y-2">
-                    <p className="text-xs font-semibold text-[#64748B]">Within-task cosine similarity</p>
+                    <p className="text-xs font-semibold text-[#64748B]">Within-task cosine similarity <span className="font-normal text-[#94A3B8]">(×100; centre line = 0, left = negative)</span></p>
                     <div className="divide-y divide-[#F8FAFC]">
                       {Object.entries(
                         data.embeddings.dataset_stats.within_task_similarity as Record<string, number>
                       ).map(([taskId, sim]) => (
                         <div key={taskId} className="grid grid-cols-[8rem_1fr] items-center gap-3 py-1">
                           <span className="text-xs font-mono text-[#64748B]">Task {taskId}</span>
-                          <ScoreBar value={sim * 100} max={100} />
+                          <SimilarityBar value={sim * 100} />
                         </div>
                       ))}
                     </div>

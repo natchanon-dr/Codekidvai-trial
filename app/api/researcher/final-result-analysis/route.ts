@@ -104,18 +104,18 @@ async function computeTagSnapshot(datasetId: string): Promise<{
 } | { error: string }> {
   const { data: dsRow, error: dsErr } = await supabaseAdmin
     .from("mst_datasets")
-    .select("id, code, name, batch_type, set_family, task_type, class_id")
+    .select("id, code, name, batch_type, set_family, task_type, task_set_id")
     .eq("id", datasetId)
     .single();
 
   if (dsErr || !dsRow) return { error: "Dataset not found." };
 
-  const classId = dsRow.class_id as string | null;
-  let batchIds: string[] = [];
-  if (classId) {
-    const { data: classSets } = await supabaseAdmin.from("tb_class_sets").select("batch_id").eq("class_id", classId);
-    batchIds = (classSets ?? []).map((cs) => cs.batch_id as string);
-  }
+  // A dataset is scoped to its own experiment batch (mst_datasets.task_set_id),
+  // the same rule the worker's Behavioral / Sequential executors use. It used
+  // to take every batch in the dataset's class, which mixed sessions from
+  // sibling datasets of the same class into this dataset's TAG result.
+  const taskSetId = dsRow.task_set_id as string | null;
+  const batchIds: string[] = taskSetId ? [taskSetId] : [];
 
   const dataset = { id: dsRow.id as string, code: dsRow.code as string, name: dsRow.name as string, batch_type: dsRow.batch_type as string, set_family: dsRow.set_family as string, task_type: (dsRow.task_type as string | null) ?? null };
 
@@ -194,7 +194,7 @@ async function computeTagSnapshot(datasetId: string): Promise<{
 async function handleListMode(): Promise<NextResponse> {
   const { data: datasets, error: dsErr } = await supabaseAdmin
     .from("mst_datasets")
-    .select("id, code, name, batch_type, set_family, task_type, class_id, active, created_at")
+    .select("id, code, name, batch_type, set_family, task_type, task_set_id, class_id, active, created_at")
     .is("archived_at", null)
     .order("created_at", { ascending: false });
 
@@ -208,16 +208,8 @@ async function handleListMode(): Promise<NextResponse> {
   const datasetIds = dsRows.map((d) => d.id as string);
   const classIds = [...new Set(dsRows.map((d) => d.class_id as string | null).filter((id): id is string => !!id))];
 
-  const classBatchIds: Record<string, string[]> = {};
-  if (classIds.length > 0) {
-    const { data: classSets } = await supabaseAdmin.from("tb_class_sets").select("class_id, batch_id").in("class_id", classIds);
-    for (const cs of classSets ?? []) {
-      const cid = cs.class_id as string;
-      if (!classBatchIds[cid]) classBatchIds[cid] = [];
-      classBatchIds[cid].push(cs.batch_id as string);
-    }
-  }
-  const allBatchIds = [...new Set(Object.values(classBatchIds).flat())];
+  // Counts are scoped to each dataset's own batch (task_set_id) — see computeTagSnapshot.
+  const allBatchIds = [...new Set(dsRows.map((d) => d.task_set_id as string | null).filter((id): id is string => !!id))];
 
   const sessionsByBatch: Record<string, Array<{ session_id: string; profile_id: string }>> = {};
   if (allBatchIds.length > 0) {
@@ -259,8 +251,7 @@ async function handleListMode(): Promise<NextResponse> {
   }
 
   const datasetRecords: TagDatasetRecord[] = dsRows.map((d) => {
-    const batchIds = d.class_id ? (classBatchIds[d.class_id as string] ?? []) : [];
-    const sessions = batchIds.flatMap((bid) => sessionsByBatch[bid] ?? []);
+    const sessions = d.task_set_id ? (sessionsByBatch[d.task_set_id as string] ?? []) : [];
     const learnerSet = new Set(sessions.map((s) => s.profile_id));
     const dsRuns = runsByDataset[d.id as string] ?? [];
 
@@ -283,7 +274,12 @@ async function handleListMode(): Promise<NextResponse> {
 
   return NextResponse.json({
     evaluation_purpose: artifact.evaluation_purpose,
-    data_warning: artifact.data_warning,
+    // Page-specific warning. The Phase 4 artifact's data_warning (10 learners,
+    // proxy_behavioral labels) describes the frozen model artifacts, not the
+    // live recorded outcomes this page reads.
+    data_warning:
+      "PILOT ONLY — NOT FINAL RESEARCH RESULTS. Final Result records are the live recorded outcomes of " +
+      "the selected dataset; the current datasets are pilot / mock cohorts, so these are not thesis findings.",
     note:
       "Final Result Analysis uses Traditional Auto Grading (TAG): the real recorded " +
       "final-result outcome (trn_submissions.is_passed / final_score) — Final Result " +

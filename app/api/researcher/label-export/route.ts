@@ -50,7 +50,7 @@ export async function GET(req: NextRequest) {
   const validity    = params.get("validity") ?? "all";
 
   // ── 1. Submissions ────────────────────────────────────────────────────────
-  let subQ = supabaseAdmin
+  const subQ = supabaseAdmin
     .from("trn_submissions")
     .select("submission_id, profile_id, batch_id, review_status");
   const { data: subs, error: subErr } = await subQ;

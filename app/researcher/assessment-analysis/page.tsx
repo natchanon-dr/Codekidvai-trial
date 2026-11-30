@@ -21,6 +21,7 @@ interface TaskRow {
 }
 interface Payload {
   generated_at: string;
+  label_validity_note: string;
   at_risk_threshold: number;
   overview: {
     submission_count: number; scored_count: number;
@@ -210,6 +211,13 @@ export default function AssessmentAnalysisPage() {
           </div>
         )}
 
+        {data && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 space-y-1">
+            <p className="font-semibold">PILOT ONLY · NOT FINAL RESEARCH RESULTS</p>
+            <p>{data.label_validity_note}</p>
+          </div>
+        )}
+
         {data && ov && (
           <>
             {/* ── Overview stats ─────────────────────────────────────────── */}
@@ -234,6 +242,8 @@ export default function AssessmentAnalysisPage() {
                   <p className="text-[10px] font-semibold text-[#94A3B8] uppercase tracking-wide mb-0.5">
                     Overall average 2C3L score
                   </p>
+                  <p className="text-[10px] text-[#94A3B8]">
+                    n = {ov.scored_count} scored submission{ov.scored_count !== 1 ? "s" : ""}                  </p>
                   <p className={`text-3xl font-bold tabular-nums ${ov.overall_avg_2c3l >= 65 ? "text-emerald-600" : "text-rose-600"}`}>
                     {ov.overall_avg_2c3l.toFixed(1)}%
                   </p>

@@ -116,7 +116,12 @@ export async function GET(request: NextRequest) {
     label_validity: artifact.label_validity,
     proxy_target_circularity: artifact.proxy_target_circularity,
     confirmatory_analysis_allowed: artifact.confirmatory_analysis_allowed,
-    data_warning: artifact.data_warning,
+    // Display-only terminology fix: the frozen artifact's sentence says "BSSA
+    // integration deferred"; BSSA is now BSSI (integration) / BSSM (model).
+    data_warning: artifact.data_warning.replace(
+      "BSSA integration deferred to Phase 5.",
+      "NOT FINAL RESEARCH RESULTS. BSSI Features / BSSM not yet implemented.",
+    ),
 
     // Live filtered statistics (grain = session_level)
     live_stats: liveStats,

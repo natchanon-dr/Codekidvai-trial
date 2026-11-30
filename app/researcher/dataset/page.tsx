@@ -315,7 +315,7 @@ export default function ResearcherDatasetPage() {
         <ResearcherBreadcrumb current="Dataset Export" />
         <section>
           <h1 className="text-2xl font-bold text-[#0F172A]">Dataset Export</h1>
-          <p className="text-sm text-[#64748B] mt-1">กรอง batch ที่ต้องการ แล้วเลือก batch และกด Export</p>
+          <p className="text-sm text-[#64748B] mt-1">Filter batches, select the ones you need, then click Export.</p>
         </section>
 
         {/* Filters */}
@@ -527,8 +527,8 @@ export default function ResearcherDatasetPage() {
           <div className="px-5 py-3 border-t border-[#FED7AA] bg-[#FFF7ED] flex items-center justify-between">
             <p className="text-xs text-[#64748B]">
               {selected.size === 0
-                ? "ไม่ได้เลือก batch — จะ export ทั้งหมด"
-                : `เลือก ${selected.size} / ${filteredBatches.length} batch`}
+                ? "No batch selected — all batches will be exported"
+                : `${selected.size} / ${filteredBatches.length} batches selected`}
             </p>
             {selected.size > 0 && (
               <button
@@ -574,7 +574,7 @@ export default function ResearcherDatasetPage() {
 
         {/* Privacy note */}
         <p className="text-xs text-[#94A3B8] leading-relaxed">
-          ข้อมูลทุก export ใช้ <code className="bg-white px-1 rounded text-[#F37021]">participant_code</code> แทน identity จริง — ไม่มี email, display name, หรือ auth_user_id
+          Every export uses <code className="bg-white px-1 rounded text-[#F37021]">participant_code</code> instead of real identity — no email, display name, or auth_user_id.
         </p>
       </main>
     </div>

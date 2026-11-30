@@ -4,6 +4,10 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase-client";
 import { ResearcherBreadcrumb } from "@/app/researcher/_components/ResearcherBreadcrumb";
+import { AnalysisDatasetContext } from "@/app/researcher/_components/AnalysisDatasetContext";
+import { DatasetFilterBar } from "@/app/researcher/_components/DatasetFilterBar";
+import { DumbbellIcon, PaperAirplaneIcon, StarIcon } from "@/app/researcher/_components/DatasetIcons";
+import { DATASET_TASK_LABEL, EMPTY_DATASET_FILTERS, matchesDatasetFilters, type DatasetFilters } from "@/lib/analysis/dataset-filters";
 import { SequentialAnalysisDetailModal } from "@/app/researcher/_components/SequentialAnalysisDetailModal";
 import { SequentialCompareModal } from "@/app/researcher/_components/SequentialCompareModal";
 import { TaskTypeIcon } from "@/lib/task-type-utils";
@@ -17,13 +21,6 @@ import type { SequentialDatasetRecord, SequentialRunRecord } from "@/app/api/res
 const MAX_COMPARE = 3;
 const PAGE_SIZE = 10;
 
-const DATASET_TASK_TYPES_IN_SCOPE = ["sql_text", "stored_procedure", "sql_block", "er_diagram"] as const;
-const DATASET_TASK_LABEL: Record<string, string> = {
-  sql_text: "SQL Query",
-  sql_block: "Query Block",
-  stored_procedure: "Stored Procedure",
-  er_diagram: "ER Diagram",
-};
 
 // ---------------------------------------------------------------------------
 // Types
@@ -57,37 +54,6 @@ type DetailTarget = {
   artifactSource: "result_version" | "static_fallback" | "local_disk" | null;
 };
 
-// ---------------------------------------------------------------------------
-// Icons (matching Dataset Analytics style)
-// ---------------------------------------------------------------------------
-
-function StarIcon({ className = "w-4 h-4" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z" />
-    </svg>
-  );
-}
-
-function DumbbellIcon({ className = "w-4 h-4" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M6.5 6.5h1v11h-1z" /><path d="M16.5 6.5h1v11h-1z" />
-      <path d="M4.5 8.5h3" /><path d="M16.5 8.5h3" />
-      <path d="M4.5 15.5h3" /><path d="M16.5 15.5h3" />
-      <path d="M7.5 12h9" />
-    </svg>
-  );
-}
-
-function PaperAirplaneIcon({ className = "w-4 h-4" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M3.478 2.405a.75.75 0 00-.926.94l2.432 7.905H13.5a.75.75 0 010 1.5H4.984l-2.432 7.905a.75.75 0 00.926.94 60.519 60.519 0 0018.445-8.986.75.75 0 000-1.218A60.517 60.517 0 003.478 2.405z" />
-    </svg>
-  );
-}
-
 // StatusBadge moved to AnalysisPrimitives.tsx (M5.31-R2) — imported above.
 
 // ---------------------------------------------------------------------------
@@ -111,10 +77,7 @@ export default function SequentialAnalysisPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Filters
-  const [search, setSearch] = useState("");
-  const [batchTypeFilter, setBatchTypeFilter] = useState("");
-  const [setFamilyFilter, setSetFamilyFilter] = useState("");
-  const [taskTypeFilter, setTaskTypeFilter] = useState("");
+  const [filters, setFilters] = useState<DatasetFilters>(EMPTY_DATASET_FILTERS);
   const [runStatusFilter, setRunStatusFilter] = useState("");
   const [usageFilter, setUsageFilter] = useState<"used" | "not_used" | "">("");
 
@@ -211,15 +174,7 @@ export default function SequentialAnalysisPage() {
   // ── Filtering ─────────────────────────────────────────────────────────────
 
   const filteredDatasets = (data?.datasets ?? []).filter((ds) => {
-    if (search) {
-      const q = search.toLowerCase();
-      if (!ds.code.toLowerCase().includes(q) && !ds.name.toLowerCase().includes(q)) {
-        return false;
-      }
-    }
-    if (batchTypeFilter && ds.batch_type !== batchTypeFilter) return false;
-    if (setFamilyFilter && ds.set_family !== setFamilyFilter) return false;
-    if (taskTypeFilter && ds.task_type !== taskTypeFilter) return false;
+    if (!matchesDatasetFilters(ds, filters)) return false;
     if (runStatusFilter) {
       const hasStatus = ds.runs.some((r) => r.status === runStatusFilter);
       if (!hasStatus) return false;
@@ -419,101 +374,44 @@ export default function SequentialAnalysisPage() {
           <p className="text-sm text-[#64748B] mt-0.5">Dataset &#8594; Pipeline Run &#8594; Sequential Analysis records</p>
         </div>
 
-        {/* ── Filters (Dataset Analytics icon-only style) ── */}
-        <section className="bg-white border border-[#FED7AA] rounded-2xl p-5 flex flex-wrap items-end gap-4">
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 space-y-1">
+          <p className="font-semibold">PILOT ONLY · NOT FINAL RESEARCH RESULTS</p>
+          <p>
+            Sequence statistics are computed live per dataset. LSTM / GRU results exist only as frozen Phase 4 pilot
+            artifacts (proxy_behavioral labels, label_validity=pilot_only); there is no live LSTM / GRU inference yet.
+          </p>
+        </div>
 
-          {/* Search */}
-          <div className="flex flex-col gap-1">
-            <label className="text-xs text-[#64748B] font-medium">Search</label>
-            <div className="relative">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z" />
-              </svg>
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                placeholder="Code or name…"
-                aria-label="Search datasets by code or name"
-                className="pl-9 pr-3 py-2.5 border border-[#FED7AA] rounded-xl bg-[#FFF7ED] text-sm text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#F37021] w-44"
-              />
-            </div>
-          </div>
+        <AnalysisDatasetContext
+          source={{ kind: "catalog", total: data?.datasets.length ?? 0, shown: filteredDatasets.length }}
+          method="LSTM / GRU"
+          methodLabel="Target Models"
+        />
 
-          {/* Batch Type — icon-only */}
-          <div className="flex flex-col gap-1">
-            <label className="text-xs text-[#64748B] font-medium">Batch</label>
-            <div className="flex rounded-xl border border-[#FED7AA] overflow-hidden bg-white">
-              <button type="button" title="All batches" onClick={() => { setBatchTypeFilter(""); setPage(1); }}
-                className={`px-3 py-2.5 text-xs font-semibold border-r border-[#FED7AA] transition-colors ${batchTypeFilter === "" ? "bg-[#F37021] text-white" : "text-[#64748B] hover:bg-[#FFF7ED]"}`}>
-                All
-              </button>
-              <button type="button" title="Main" onClick={() => { setBatchTypeFilter(batchTypeFilter === "main" ? "" : "main"); setPage(1); }}
-                className={`flex items-center justify-center px-3 py-2.5 border-r border-[#FED7AA] transition-colors ${batchTypeFilter === "main" ? "bg-[#F37021] text-white" : "text-[#64748B] hover:bg-[#FFF7ED]"}`}>
-                <StarIcon className="w-4 h-4" />
-              </button>
-              <button type="button" title="Trial" onClick={() => { setBatchTypeFilter(batchTypeFilter === "trial" ? "" : "trial"); setPage(1); }}
-                className={`flex items-center justify-center px-3 py-2.5 border-r border-[#FED7AA] transition-colors ${batchTypeFilter === "trial" ? "bg-[#F37021] text-white" : "text-[#64748B] hover:bg-[#FFF7ED]"}`}>
-                <DumbbellIcon className="w-4 h-4" />
-              </button>
-              <button type="button" title="Pilot" onClick={() => { setBatchTypeFilter(batchTypeFilter === "pilot" ? "" : "pilot"); setPage(1); }}
-                className={`flex items-center justify-center px-3 py-2.5 transition-colors ${batchTypeFilter === "pilot" ? "bg-[#F37021] text-white" : "text-[#64748B] hover:bg-[#FFF7ED]"}`}>
-                <PaperAirplaneIcon className="w-4 h-4" />
+        {/* ── Filters (shared bar + Sequential-only Run Status / Usage / Compare) ── */}
+        <DatasetFilterBar
+          filters={filters}
+          onChange={(next) => { setFilters(next); setPage(1); }}
+          extraActive={Boolean(runStatusFilter || usageFilter)}
+          onClearExtra={() => { setRunStatusFilter(""); setUsageFilter(""); }}
+          trailing={
+            <div className="self-end flex items-center gap-2 pb-[2px]">
+              {selectedRuns.length > 0 && (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-[#FED7AA] text-[#92400E]">
+                  {selectedRuns.length} selected
+                </span>
+              )}
+              <button
+                onClick={openCompare}
+                disabled={selectedRuns.length < 2}
+                title={selectedRuns.length < 2 ? "Select at least 2 runs to compare" : `Compare ${selectedRuns.length} runs`}
+                className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#F37021] text-white hover:bg-[#D95F10] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Compare
               </button>
             </div>
-          </div>
-
-          {/* Activity Type — icon-only */}
-          <div className="flex flex-col gap-1">
-            <label className="text-xs text-[#64748B] font-medium">Activity</label>
-            <div className="flex rounded-xl border border-[#FED7AA] overflow-hidden bg-white">
-              <button type="button" title="All activities" onClick={() => { setSetFamilyFilter(""); setPage(1); }}
-                className={`px-3 py-2.5 text-xs font-semibold border-r border-[#FED7AA] transition-colors ${setFamilyFilter === "" ? "bg-[#F37021] text-white" : "text-[#64748B] hover:bg-[#FFF7ED]"}`}>
-                All
-              </button>
-              <button type="button" title="Assignment" onClick={() => { setSetFamilyFilter(setFamilyFilter === "assignment" ? "" : "assignment"); setPage(1); }}
-                className={`flex items-center justify-center px-3 py-2.5 border-r border-[#FED7AA] transition-colors ${setFamilyFilter === "assignment" ? "bg-[#F37021] text-white" : "text-[#64748B] hover:bg-[#FFF7ED]"}`}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
-                  <path d="M9 5h6"/><path d="M9 12h6"/><path d="M9 17h4"/>
-                  <path d="M5 7.5 6.5 9 9 6"/><path d="M5 14.5 6.5 16 9 13"/>
-                  <rect x="4" y="3" width="16" height="18" rx="2"/>
-                </svg>
-              </button>
-              <button type="button" title="Lab" onClick={() => { setSetFamilyFilter(setFamilyFilter === "lab" ? "" : "lab"); setPage(1); }}
-                className={`flex items-center justify-center px-3 py-2.5 border-r border-[#FED7AA] transition-colors ${setFamilyFilter === "lab" ? "bg-[#F37021] text-white" : "text-[#64748B] hover:bg-[#FFF7ED]"}`}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
-                  <path d="M10 2v6l-5 9a3 3 0 0 0 2.6 4.5h8.8A3 3 0 0 0 19 17L14 8V2"/>
-                  <path d="M8 2h8"/><path d="M7 15h10"/>
-                </svg>
-              </button>
-              <button type="button" title="Exam" onClick={() => { setSetFamilyFilter(setFamilyFilter === "exam" ? "" : "exam"); setPage(1); }}
-                className={`flex items-center justify-center px-3 py-2.5 transition-colors ${setFamilyFilter === "exam" ? "bg-[#F37021] text-white" : "text-[#64748B] hover:bg-[#FFF7ED]"}`}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/>
-                  <path d="M14 2v6h6"/><path d="M9 14h6"/><path d="M9 18h4"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-
-          {/* Task Type — icon-only */}
-          <div className="flex flex-col gap-1">
-            <label className="text-xs text-[#64748B] font-medium">Task</label>
-            <div className="flex rounded-xl border border-[#FED7AA] overflow-hidden bg-white">
-              <button type="button" title="All task types" onClick={() => { setTaskTypeFilter(""); setPage(1); }}
-                className={`px-3 py-2.5 text-xs font-semibold border-r border-[#FED7AA] transition-colors ${taskTypeFilter === "" ? "bg-[#F37021] text-white" : "text-[#64748B] hover:bg-[#FFF7ED]"}`}>
-                All
-              </button>
-              {DATASET_TASK_TYPES_IN_SCOPE.map((v, i) => (
-                <button key={v} type="button" title={DATASET_TASK_LABEL[v]}
-                  onClick={() => { setTaskTypeFilter(taskTypeFilter === v ? "" : v); setPage(1); }}
-                  className={`flex items-center justify-center px-3 py-2.5 ${i < DATASET_TASK_TYPES_IN_SCOPE.length - 1 ? "border-r border-[#FED7AA]" : ""} transition-colors ${taskTypeFilter === v ? "bg-[#F37021] text-white" : "text-[#64748B] hover:bg-[#FFF7ED]"}`}>
-                  <TaskTypeIcon type={v} />
-                </button>
-              ))}
-            </div>
-          </div>
-
+          }
+        >
           {/* Run Status — dot style */}
           <div className="flex flex-col gap-1">
             <label className="text-xs text-[#64748B] font-medium">Run Status</label>
@@ -559,34 +457,7 @@ export default function SequentialAnalysisPage() {
               </button>
             </div>
           </div>
-
-          {/* Clear All */}
-          {(search || batchTypeFilter || setFamilyFilter || taskTypeFilter || runStatusFilter || usageFilter) && (
-            <button type="button" onClick={() => { setSearch(""); setBatchTypeFilter(""); setSetFamilyFilter(""); setTaskTypeFilter(""); setRunStatusFilter(""); setUsageFilter(""); setPage(1); }}
-              className="self-end pb-[11px] text-xs font-semibold text-[#F37021] hover:underline">
-              Clear All
-            </button>
-          )}
-
-          <div className="flex-1" />
-
-          {/* Selected count + Compare */}
-          <div className="self-end flex items-center gap-2 pb-[2px]">
-            {selectedRuns.length > 0 && (
-              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-[#FED7AA] text-[#92400E]">
-                {selectedRuns.length} selected
-              </span>
-            )}
-            <button
-              onClick={openCompare}
-              disabled={selectedRuns.length < 2}
-              title={selectedRuns.length < 2 ? "Select at least 2 runs to compare" : `Compare ${selectedRuns.length} runs`}
-              className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#F37021] text-white hover:bg-[#D95F10] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              Compare
-            </button>
-          </div>
-        </section>
+        </DatasetFilterBar>
 
         {/* ── Dataset Table ── */}
         <section className="bg-white rounded-2xl border border-[#FED7AA] overflow-hidden">

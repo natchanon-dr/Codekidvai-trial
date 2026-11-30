@@ -138,6 +138,23 @@ const STATUS_STYLE: Record<string, string> = {
   not_implemented: "bg-gray-100 text-gray-600 border-gray-200",
 };
 
+// Display-only relabelling of the frozen artifact's feature groups (the
+// artifact keys and values are unchanged): BSSA -> BSSI, the Thai combined
+// description in English, and the legacy Temporal Assessment Graph group
+// marked as part of Sequential evidence (Master Scope §11 / M5.32 §G).
+function displayGroup(key: string, group: BssaGroup): BssaGroup {
+  const relabel = (t: string | undefined) => t?.replace(/BSSA/g, "BSSI");
+  const out: BssaGroup = { ...group, label: relabel(group.label) ?? group.label, description: relabel(group.description), note: relabel(group.note) };
+  if (key === "combined") {
+    out.description = "Integration of all BSSI feature groups into one model — not implemented in Phase 4.";
+  }
+  if (key === "tag_based") {
+    out.label = "Legacy Temporal Assessment Graph (Sequential evidence)";
+    out.note = "Legacy Phase 4 \"TAG\" graph features — part of Sequential evidence, not Traditional Auto Grading.";
+  }
+  return out;
+}
+
 function GroupCard({ group }: { group: BssaGroup }) {
   const style = STATUS_STYLE[group.status] ?? "bg-gray-100 text-gray-600 border-gray-200";
   return (
@@ -396,13 +413,15 @@ export default function FeatureAnalyticsPage() {
               </section>
             )}
 
-            {/* BSSA feature-group inventory */}
+            {/* BSSI feature-group inventory (artifact key: bssa_features) */}
             {groups && (
               <section className="bg-white border border-[#FED7AA] rounded-2xl p-5 space-y-3">
-                <p className="text-sm font-bold text-[#0F172A]">BSSA Feature-Group Inventory</p>
-                <p className="text-[11px] text-[#94A3B8]">{data.bssa_features.note}</p>
+                <p className="text-sm font-bold text-[#0F172A]">BSSI Feature-Group Inventory</p>
+                <p className="text-[11px] text-[#94A3B8]">
+                  Behavioral, Sequential and Semantic feature groups from the frozen Phase 4 artifact. BSSI is the fifth Analysis path; BSSM is not yet designed.
+                </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {Object.entries(groups).map(([key, group]) => <GroupCard key={key} group={group} />)}
+                  {Object.entries(groups).map(([key, group]) => <GroupCard key={key} group={displayGroup(key, group)} />)}
                 </div>
               </section>
             )}

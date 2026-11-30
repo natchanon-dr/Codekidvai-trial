@@ -40,6 +40,15 @@ function pct(v: number | null, digits = 1) {
   return v == null ? null : Math.round(v * 10 ** digits) / 10 ** digits;
 }
 
+// Ascending sort with unscored (null) entries last. Treating null as 0 used
+// to rank unscored tasks / batches / criteria as the "hardest".
+function ascNullsLast(a: number | null, b: number | null): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return a - b;
+}
+
 export async function GET(req: NextRequest) {
   try { await requireAdminOrResearcher(req); }
   catch { return NextResponse.json({ error: "Unauthorized." }, { status: 401 }); }
@@ -137,7 +146,7 @@ export async function GET(req: NextRequest) {
       n:      vals.length,
       avg_pct: pct(avg(vals)),
     };
-  }).sort((a, b) => (a.avg_pct ?? 0) - (b.avg_pct ?? 0));
+  }).sort((a, b) => ascNullsLast(a.avg_pct, b.avg_pct));
 
   // ── 7. Per-batch aggregation ──────────────────────────────────────────────
   type BatchAgg = {
@@ -194,7 +203,7 @@ export async function GET(req: NextRequest) {
         avg_pct: pct(avg(agg.criterion_vals.get(k) ?? [])),
       })),
     };
-  }).sort((a, b) => (a.avg_2c3l_score ?? 0) - (b.avg_2c3l_score ?? 0));
+  }).sort((a, b) => ascNullsLast(a.avg_2c3l_score, b.avg_2c3l_score));
 
   // ── 8. Per-task aggregation ───────────────────────────────────────────────
   type TaskAgg = {
@@ -240,7 +249,7 @@ export async function GET(req: NextRequest) {
         return sorted[0]?.key ?? null;
       })(),
     }))
-    .sort((a, b) => (a.avg_2c3l_score ?? 0) - (b.avg_2c3l_score ?? 0));
+    .sort((a, b) => ascNullsLast(a.avg_2c3l_score, b.avg_2c3l_score));
 
   // ── 9. Overview ───────────────────────────────────────────────────────────
   const allScored = submissions.filter((s) => rubricBySubId.has(s.submission_id));
