@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { fetchAllPages } from "@/lib/supabase-paging";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 import { computeBehavioralResult, type BehavioralResult } from "@/lib/analysis/behavioral";
 
@@ -27,31 +28,36 @@ type SessionRow = { session_id: string; profile_id: string; duration_seconds: nu
 type AttemptRow = { attempt_id: string; session_id: string; is_correct: boolean; attempt_type: string | null; error_type: string | null };
 
 async function fetchSessions(batchId: string): Promise<SessionRow[]> {
-  const { data, error } = await supabaseAdmin
-    .from("trn_learning_sessions")
-    .select("session_id, profile_id, duration_seconds, status")
-    .eq("batch_id", batchId)
-    .not("profile_id", "is", null);
-  if (error) throw new Error(error.message);
-  return (data ?? []) as SessionRow[];
+  return fetchAllPages<SessionRow>((from, to) =>
+    supabaseAdmin
+      .from("trn_learning_sessions")
+      .select("session_id, profile_id, duration_seconds, status")
+      .eq("batch_id", batchId)
+      .not("profile_id", "is", null)
+      .order("session_id", { ascending: true })
+      .range(from, to),
+  );
 }
 
 async function fetchAttempts(sessionIds: string[]): Promise<AttemptRow[]> {
   if (sessionIds.length === 0) return [];
-  const { data, error } = await supabaseAdmin
-    .from("trn_attempts")
-    .select("attempt_id, session_id, is_correct, attempt_type, error_type")
-    .in("session_id", sessionIds);
-  if (error) throw new Error(error.message);
-  return (data ?? []) as AttemptRow[];
+  return fetchAllPages<AttemptRow>((from, to) =>
+    supabaseAdmin
+      .from("trn_attempts")
+      .select("attempt_id, session_id, is_correct, attempt_type, error_type")
+      .in("session_id", sessionIds)
+      .order("attempt_id", { ascending: true })
+      .range(from, to),
+  );
 }
 
 async function fetchEventCounts(sessionIds: string[]): Promise<Array<{ session_id: string; event_count: number }>> {
   if (sessionIds.length === 0) return [];
-  const { data, error } = await supabaseAdmin.from("trn_event_logs").select("session_id").in("session_id", sessionIds);
-  if (error) throw new Error(error.message);
+  const rows = await fetchAllPages<{ session_id: string }>((from, to) =>
+    supabaseAdmin.from("trn_event_logs").select("session_id").in("session_id", sessionIds).order("event_id", { ascending: true }).range(from, to),
+  );
   const map = new Map<string, number>();
-  for (const row of (data ?? []) as { session_id: string }[]) map.set(row.session_id, (map.get(row.session_id) ?? 0) + 1);
+  for (const row of rows) map.set(row.session_id, (map.get(row.session_id) ?? 0) + 1);
   return Array.from(map.entries()).map(([session_id, event_count]) => ({ session_id, event_count }));
 }
 

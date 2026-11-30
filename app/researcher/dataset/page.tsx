@@ -25,9 +25,10 @@ type ClassOption = {
   class_name: string;
 };
 
-const EXPORT_TYPES: { type: DatasetExportType; label: string; icon: React.ReactNode }[] = [
+const EXPORT_TYPES: { type: DatasetExportType; label: string; hint: string; icon: React.ReactNode }[] = [
   {
     type: "session",
+    hint: "One row per learning session",
     label: "Session",
     icon: (
       // clock
@@ -39,6 +40,7 @@ const EXPORT_TYPES: { type: DatasetExportType; label: string; icon: React.ReactN
   },
   {
     type: "attempt",
+    hint: "One row per run / submit attempt",
     label: "Attempt",
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
@@ -49,6 +51,7 @@ const EXPORT_TYPES: { type: DatasetExportType; label: string; icon: React.ReactN
   },
   {
     type: "sequence",
+    hint: "One row per session, ordered event sequence",
     label: "Sequence",
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
@@ -58,6 +61,7 @@ const EXPORT_TYPES: { type: DatasetExportType; label: string; icon: React.ReactN
   },
   {
     type: "raw_event",
+    hint: "One row per logged event",
     label: "Raw Event",
     icon: (
       // lightning bolt
@@ -544,7 +548,7 @@ export default function ResearcherDatasetPage() {
 
         {/* Export buttons */}
         <section className="grid grid-cols-4 gap-3">
-          {EXPORT_TYPES.map(({ type, label, icon }) => {
+          {EXPORT_TYPES.map(({ type, label, hint, icon }) => {
             const isLoading = loadingExport === type;
             return (
               <button
@@ -552,6 +556,7 @@ export default function ResearcherDatasetPage() {
                 type="button"
                 disabled={exporting}
                 onClick={() => handleExport(type)}
+                title={hint}
                 className={`flex flex-col items-center justify-center gap-2 px-4 py-3.5 rounded-xl text-sm font-semibold transition-colors
                   ${isLoading || exporting
                     ? "bg-[#FED7AA] text-[#C2410C] cursor-not-allowed"
@@ -567,6 +572,7 @@ export default function ResearcherDatasetPage() {
                   icon
                 )}
                 <span>{label}</span>
+                <span className="text-[10px] font-normal opacity-80 text-center leading-tight">{hint}</span>
               </button>
             );
           })}

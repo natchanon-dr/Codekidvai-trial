@@ -298,9 +298,7 @@ export default function LearningOutcomesPage() {
           <section className="bg-white rounded-2xl border border-[#FED7AA] px-6 py-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-[#0F172A]">Label Collection Progress</h2>
-              <a href="/researcher/teacher-review" className="text-xs font-semibold text-[#F37021] hover:underline">
-                View details →
-              </a>
+              <span className="text-[11px] text-[#94A3B8]">Teachers review submissions in the teacher section</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {[

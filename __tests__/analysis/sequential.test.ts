@@ -21,6 +21,7 @@ function makeChain(result: { data: unknown; error: unknown }) {
     not: vi.fn().mockReturnThis(),
     in: vi.fn().mockReturnThis(),
     order: vi.fn().mockReturnThis(),
+    range: vi.fn().mockReturnThis(),
     upsert: vi.fn(() => p),
     maybeSingle: vi.fn(() => p),
     then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
