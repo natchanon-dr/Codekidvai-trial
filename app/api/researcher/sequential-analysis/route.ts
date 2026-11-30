@@ -352,7 +352,7 @@ function buildByLearner(lstmRows: PredictionRow[] | null, gruRows: PredictionRow
 async function handleListMode(): Promise<NextResponse> {
   const { data: datasets, error: dsErr } = await supabaseAdmin
     .from("mst_datasets")
-    .select("id, code, name, batch_type, set_family, task_type, class_id, active, created_at")
+    .select("id, code, name, batch_type, set_family, task_type, task_set_id, class_id, active, created_at")
     .is("archived_at", null)
     .order("created_at", { ascending: false });
 
@@ -397,25 +397,21 @@ async function handleListMode(): Promise<NextResponse> {
   }
 
   const classNameMap: Record<string, string> = {};
-  const classBatchIds: Record<string, string[]> = {};
   if (classIds.length > 0) {
-    const [{ data: classes }, { data: classSets }] = await Promise.all([
-      supabaseAdmin.from("tb_classes").select("class_id, class_name").in("class_id", classIds),
-      supabaseAdmin.from("tb_class_sets").select("class_id, batch_id").in("class_id", classIds),
-    ]);
+    const { data: classes } = await supabaseAdmin.from("tb_classes").select("class_id, class_name").in("class_id", classIds);
     for (const c of classes ?? []) {
       classNameMap[c.class_id as string] = c.class_name as string;
     }
-    for (const cs of classSets ?? []) {
-      const cid = cs.class_id as string;
-      if (!classBatchIds[cid]) classBatchIds[cid] = [];
-      classBatchIds[cid].push(cs.batch_id as string);
-    }
   }
 
+  // Session / learner counts are scoped to each dataset's own batch
+  // (mst_datasets.task_set_id) — the same rule the worker's Sequential
+  // executor uses — not to every batch in the dataset's class.
   const sessionCountByBatch: Record<string, number> = {};
   const learnerSetByBatch: Record<string, Set<string>> = {};
-  const allBatchIds = [...new Set(Object.values(classBatchIds).flat())];
+  const allBatchIds = [
+    ...new Set(dsRows.map((d) => d.task_set_id as string | null).filter((id): id is string => !!id)),
+  ];
   if (allBatchIds.length > 0) {
     const { data: sessions } = await supabaseAdmin
       .from("trn_learning_sessions")
@@ -475,7 +471,7 @@ async function handleListMode(): Promise<NextResponse> {
   }
 
   const datasetRecords: SequentialDatasetRecord[] = dsRows.map((d) => {
-    const batchIds = d.class_id ? (classBatchIds[d.class_id as string] ?? []) : [];
+    const batchIds = d.task_set_id ? [d.task_set_id as string] : [];
     const sessionCount = batchIds.reduce((sum, bid) => sum + (sessionCountByBatch[bid] ?? 0), 0);
     const learnerSet = batchIds.reduce((acc, bid) => {
       learnerSetByBatch[bid]?.forEach((id) => acc.add(id));

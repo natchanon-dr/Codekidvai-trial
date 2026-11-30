@@ -15,7 +15,7 @@ import { computeBehavioralResult, type BehavioralResult } from "@/lib/analysis/b
 // lib/analysis/behavioral.ts — the SAME pure function the pipeline worker
 // calls for a 'behavioral' pipeline run — so results here are computed by
 // the exact same formula, just invoked live instead of via a worker run.
-// Only 8 of 14 Phase 4 behavioral features are implemented; the other 6
+// 8 live learner-level features (not a subset of the 14 Phase 4 sequence-level ones); 6 more
 // are deferred pending a research-team feature-engineering decision (see
 // that file's header comment) — this route does not invent them.
 //
@@ -127,10 +127,13 @@ async function handleListMode(): Promise<NextResponse> {
   return NextResponse.json({
     note:
       "Behavioral features are computed live via the same computeBehavioralResult() formula the " +
-      "pipeline worker uses for a 'behavioral' run. Only 8 of 14 Phase 4 behavioral features are " +
-      "implemented (total_sessions, total_attempts, correct_attempts, attempt_success_rate, " +
-      "avg_session_duration_seconds, total_events, error_rate, submission_rate) — the other 6 " +
+      "pipeline worker uses for a 'behavioral' run: 8 learner-level features (total_sessions, " +
+      "total_attempts, correct_attempts, attempt_success_rate, avg_session_duration_seconds, " +
+      "total_events, error_rate, submission_rate). These are a different set, at a different grain, " +
+      "from the 14 sequence-level features of the frozen Phase 4 artifact. 6 more candidate features " +
       "are deferred pending a research-team feature-engineering decision.",
+    data_warning:
+      "PILOT ONLY — NOT FINAL RESEARCH RESULTS. Features come from pilot / mock cohorts; LR / RF are not trained.",
     datasets: datasetRecords,
     filter_options: {
       batch_types: [...new Set(dsRows.map((d) => d.batch_type as string).filter(Boolean))],

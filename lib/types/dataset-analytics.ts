@@ -75,7 +75,11 @@ export type PipelineRunType =
   | "behavioral"
   | "sequential"
   | "semantic"
-  | "assessment";
+  | "assessment"
+  // Synchronous TAG snapshot created by /api/researcher/final-result-analysis
+  // (migration 028). Not dispatched to the worker and not accepted by the
+  // generic runs API.
+  | "final_result";
 
 export type PipelineRunStatus =
   | "pending"

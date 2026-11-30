@@ -320,6 +320,9 @@ export default function MockLab() {
       if (!raw) return;
       const stored = JSON.parse(raw) as { batchCode: string; outcome: MockOutcome; savedAt: number };
       if (!stored.outcome || !stored.batchCode) return;
+      // localStorage only exists in the browser, so this restore must run after
+      // mount (a lazy useState initializer would mismatch server-rendered HTML).
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setOutcome(stored.outcome);
       setConfig(prev => ({ ...prev, batchCode: stored.batchCode }));
       setStepStatus(Object.fromEntries(PIPELINE_STEPS.map(s => [s, "completed" as StepStatus])));
@@ -328,7 +331,6 @@ export default function MockLab() {
       // Optimistically mark NB02-NB04 as PASS on restore (live results not stored)
       setNbResults({ NB02: "PASS", NB03: "PASS", NB04: "PASS" });
     } catch { /* corrupt storage — ignore */ }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // mount only
 
   // fetch class list on mount
@@ -1013,7 +1015,7 @@ export default function MockLab() {
             <div className="flex-1 min-w-0">
               <h2 className="text-base font-bold text-[#0F172A]">{isEdit ? "Edit Mock" : "Create Mock"}</h2>
               <p className="text-xs text-[#64748B] mt-0.5">
-                {isEdit ? "แก้ไขข้อมูล mock simulation dataset" : "Configure a mock simulation dataset"}
+                {isEdit ? "Edit mock simulation dataset" : "Configure a mock simulation dataset"}
               </p>
               {isEdit && (
                 <div className="flex items-center gap-2 mt-2">
@@ -1026,7 +1028,7 @@ export default function MockLab() {
                     {editingConfig!.active ? "Active" : "Inactive"}
                   </span>
                   {isUsed && (
-                    <span className="text-[10px] text-amber-600 font-medium">— แก้ได้เฉพาะ Name และ Status</span>
+                    <span className="text-[10px] text-amber-600 font-medium">— only Name and Status can be edited</span>
                   )}
                 </div>
               )}

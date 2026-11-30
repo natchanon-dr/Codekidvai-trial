@@ -58,6 +58,7 @@ type BehavioralDatasetRecord = {
 
 type ListResponse = {
   note: string;
+  data_warning: string;
   datasets: BehavioralDatasetRecord[];
   filter_options: { batch_types: string[]; set_families: string[]; task_types: string[] };
 };
@@ -238,13 +239,14 @@ export default function BehavioralAnalysisPage() {
         <div>
           <h1 className="text-xl font-bold text-[#0F172A]">Behavioral Analysis</h1>
           <p className="text-sm text-[#64748B] mt-0.5">
-            Behavioral Features → LR / RF (not yet trained). 8 of 14 Phase 4 features implemented.
+            Behavioral Features → LR / RF (not yet trained). 8 live learner-level features.
           </p>
         </div>
 
         {data && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
-            {data.note}
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 space-y-1">
+            <p className="font-semibold">{data.data_warning}</p>
+            <p>{data.note}</p>
           </div>
         )}
 
@@ -275,13 +277,13 @@ export default function BehavioralAnalysisPage() {
                     { label: "Activity",  align: "center" },
                     { label: "Task Type", align: "center" },
                     { label: "Learners",  align: "center" },
-                    { label: "Success Rate", align: "center" },
-                    { label: "Error Rate", align: "center" },
-                    { label: "Submission Rate", align: "center" },
-                    { label: "Avg Duration (s)", align: "center" },
+                    { label: "Success", align: "center" },
+                    { label: "Error", align: "center" },
+                    { label: "Submitted", align: "center" },
+                    { label: "Avg Dur (s)", align: "center" },
                     { label: "",          align: "center" },
                   ].map(({ label, align }, i) => (
-                    <th key={i} className={`px-3 py-2.5 text-[10px] font-bold text-[#F37021] uppercase tracking-widest whitespace-nowrap ${align === "center" ? "text-center" : "text-left"}`}>
+                    <th key={i} className={`px-2 py-2.5 text-[10px] font-bold text-[#F37021] uppercase tracking-wide whitespace-nowrap ${align === "center" ? "text-center" : "text-left"}`}>
                       {label}
                     </th>
                   ))}

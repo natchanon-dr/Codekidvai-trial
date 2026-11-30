@@ -30,7 +30,7 @@ const HYPOTHESES = [
     evalCriteria:
       "Statistically significant ROC-AUC improvement (McNemar's test, α = 0.05) with ≥ 60 learners and teacher-reviewed labels",
     pilotNote:
-      "Confirmatory testing blocked: confirmatory_analysis_allowed=false. Pilot (proxy labels): LSTM EXP-A AUC=0.641, GRU EXP-A AUC=0.653 — not thesis evidence.",
+      "Confirmatory testing blocked: confirmatory_analysis_allowed=false. Pilot LSTM / GRU metrics (proxy labels) are on Model Results and Research Summary — not thesis evidence.",
   },
   {
     id: "H3",
@@ -53,12 +53,54 @@ const CONSTRAINTS = [
   { label: "confirmatory_analysis_allowed", value: "false" },
 ] as const;
 
-const REQUIREMENTS_FOR_CONFIRMATORY = [
-  'Teacher-reviewed 2C3L labels (label_source = "teacher_reviewed")',
-  "Minimum 60 unique participants (30 experimental / 30 control) with a participant-level GroupShuffleSplit guarantee",
-  "Expert sign-off on label validity before any hypothesis test",
-  "All five 2C3L criteria scored (c1, c2, l1, l2, l3) — no empty/unmeasurable keywords",
-] as const;
+// Live gate status from /api/researcher/teacher-review (summary block).
+interface ReviewGateSummary {
+  teacher_reviewed_participants: number;
+  threshold_target: number;
+  participant_threshold_met: boolean;
+  group_split_verified: boolean;
+}
+
+// "met" / "not_met" are computed from live data; "not_tracked" means the
+// platform records nothing that could verify the requirement yet.
+type RequirementStatus = "met" | "not_met" | "not_tracked" | "unknown";
+
+const REQUIREMENTS_FOR_CONFIRMATORY: ReadonlyArray<{
+  text: string;
+  status: (g: ReviewGateSummary | null) => RequirementStatus;
+  detail: (g: ReviewGateSummary | null) => string | null;
+}> = [
+  {
+    text: 'Teacher-reviewed 2C3L labels (label_source = "teacher_reviewed")',
+    status: (g) => (g ? (g.teacher_reviewed_participants > 0 ? "met" : "not_met") : "unknown"),
+    detail: (g) => (g ? `${g.teacher_reviewed_participants} participant(s) with a teacher-reviewed label` : null),
+  },
+  {
+    text: "Minimum 60 unique participants (30 experimental / 30 control) with a participant-level GroupShuffleSplit guarantee",
+    status: (g) => (g ? (g.participant_threshold_met && g.group_split_verified ? "met" : "not_met") : "unknown"),
+    detail: (g) =>
+      g
+        ? `${g.teacher_reviewed_participants} / ${g.threshold_target} reviewed participants · 30/30 group split ${g.group_split_verified ? "verified" : "not recorded yet"}`
+        : null,
+  },
+  {
+    text: "Expert sign-off on label validity before any hypothesis test",
+    status: () => "not_tracked",
+    detail: () => "No sign-off is recorded by the platform yet",
+  },
+  {
+    text: "All five 2C3L criteria scored (c1, c2, l1, l2, l3) — no empty/unmeasurable keywords",
+    status: () => "not_tracked",
+    detail: () => "See Teacher Review → Criteria Filled per record",
+  },
+];
+
+const STATUS_BADGE: Record<RequirementStatus, { label: string; cls: string }> = {
+  met:         { label: "met",         cls: "bg-green-100 text-green-700 border-green-200" },
+  not_met:     { label: "not met",     cls: "bg-rose-50 text-rose-700 border-rose-200" },
+  not_tracked: { label: "not tracked", cls: "bg-gray-100 text-gray-600 border-gray-200" },
+  unknown:     { label: "loading",     cls: "bg-gray-50 text-gray-400 border-gray-200" },
+};
 
 // ---------------------------------------------------------------------------
 // Page
@@ -71,6 +113,7 @@ export default function HypothesisSummaryPage() {
   const [email, setEmail] = useState<string | null>(null);
   const [participantCode, setParticipantCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [gate, setGate] = useState<ReviewGateSummary | null>(null);
 
   useEffect(() => {
     async function init() {
@@ -92,6 +135,17 @@ export default function HypothesisSummaryPage() {
       setDisplayName(prof?.display_name ?? null);
       setEmail(user?.email ?? null);
       setParticipantCode(prof?.participant_code ?? null);
+      try {
+        const res = await fetch("/api/researcher/teacher-review", {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+        if (res.ok) {
+          const body = (await res.json()) as { summary?: ReviewGateSummary };
+          setGate(body.summary ?? null);
+        }
+      } catch {
+        // Gate status stays "loading"/unknown; the static content still renders.
+      }
       setLoading(false);
     }
     init();
@@ -276,20 +330,33 @@ export default function HypothesisSummaryPage() {
             as a thesis finding:
           </p>
           <ul className="space-y-2">
-            {REQUIREMENTS_FOR_CONFIRMATORY.map((req, i) => (
-              <li key={i} className="flex items-start gap-3">
-                <span className="flex items-center justify-center w-5 h-5 rounded-full border-2 border-[#E2E8F0] text-[10px] font-bold text-[#94A3B8] shrink-0 mt-0.5">
-                  {i + 1}
-                </span>
-                <span className="text-sm text-[#475569]">{req}</span>
-              </li>
-            ))}
+            {REQUIREMENTS_FOR_CONFIRMATORY.map((req, i) => {
+              const status = req.status(gate);
+              const detail = req.detail(gate);
+              const badge = STATUS_BADGE[status];
+              return (
+                <li key={i} className="flex items-start gap-3">
+                  <span className="flex items-center justify-center w-5 h-5 rounded-full border-2 border-[#E2E8F0] text-[10px] font-bold text-[#94A3B8] shrink-0 mt-0.5">
+                    {i + 1}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <span className="text-sm text-[#475569]">{req.text}</span>
+                    {detail && <p className="text-[11px] text-[#94A3B8]">{detail}</p>}
+                  </div>
+                  <span className={`shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badge.cls}`}>
+                    {badge.label}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
           <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2">
             <p className="text-xs text-[#64748B]">
               <span className="font-semibold text-[#0F172A]">Current status:</span>{" "}
-              0 / {REQUIREMENTS_FOR_CONFIRMATORY.length} requirements met. Proceed to teacher
-              review (Phase 5 C) and label collection.
+              {REQUIREMENTS_FOR_CONFIRMATORY.filter((r) => r.status(gate) === "met").length} /{" "}
+              {REQUIREMENTS_FOR_CONFIRMATORY.length} requirements verified as met
+              {" "}({REQUIREMENTS_FOR_CONFIRMATORY.filter((r) => r.status(gate) === "not_tracked").length} not tracked by the platform).
+              Confirmatory analysis stays blocked until every requirement is met.
             </p>
           </div>
         </section>

@@ -374,6 +374,14 @@ export default function SequentialAnalysisPage() {
           <p className="text-sm text-[#64748B] mt-0.5">Dataset &#8594; Pipeline Run &#8594; Sequential Analysis records</p>
         </div>
 
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 space-y-1">
+          <p className="font-semibold">PILOT ONLY · NOT FINAL RESEARCH RESULTS</p>
+          <p>
+            Sequence statistics are computed live per dataset. LSTM / GRU results exist only as frozen Phase 4 pilot
+            artifacts (proxy_behavioral labels, label_validity=pilot_only); there is no live LSTM / GRU inference yet.
+          </p>
+        </div>
+
         <AnalysisDatasetContext
           source={{ kind: "catalog", total: data?.datasets.length ?? 0, shown: filteredDatasets.length }}
           method="LSTM / GRU"

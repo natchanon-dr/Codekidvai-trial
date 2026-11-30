@@ -46,7 +46,7 @@ type Payload = {
   framework_note: string;
   conceptual_flow: string;
   conceptual_flow_note: string;
-  domains: { behavioral: Domain; sequential: Domain; tag_based: Domain; semantic: Domain };
+  domains: { behavioral: Domain; sequential: Domain & { legacy_tag_graph?: Domain }; semantic: Domain };
   combined: Combined;
   model_domain_matrix: MatrixRow[];
 };
@@ -57,11 +57,10 @@ const STATUS_STYLE: Record<string, string> = {
   not_implemented: "bg-gray-100 text-gray-600 border-gray-200",
 };
 
-const DOMAIN_ORDER: Array<keyof Payload["domains"]> = ["behavioral", "sequential", "tag_based", "semantic"];
+const DOMAIN_ORDER: Array<keyof Payload["domains"]> = ["behavioral", "sequential", "semantic"];
 const DOMAIN_COLUMN_LABEL: Record<string, string> = {
   behavioral: "Behavioral",
   sequential: "Sequential",
-  tag_based: "TAG-based",
   semantic: "Semantic",
 };
 
@@ -70,7 +69,7 @@ function StatusPill({ status }: { status: string }) {
   return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${style}`}>{status}</span>;
 }
 
-function DomainCard({ domain }: { domain: Domain }) {
+function DomainCard({ domain }: { domain: Domain & { legacy_tag_graph?: Domain } }) {
   return (
     <div className="rounded-xl border border-[#FED7AA] bg-white p-4 space-y-2">
       <div className="flex items-center justify-between">
@@ -88,6 +87,17 @@ function DomainCard({ domain }: { domain: Domain }) {
         </p>
       )}
       {domain.note && <p className="text-[11px] text-amber-700 italic">{domain.note}</p>}
+      {domain.legacy_tag_graph && (
+        <div className="mt-2 rounded-lg border border-[#F1F5F9] bg-[#F8FAFC] px-3 py-2 space-y-1">
+          <p className="text-[11px] font-semibold text-[#475569]">
+            Includes legacy Temporal Assessment Graph features · {domain.legacy_tag_graph.feature_count} features
+          </p>
+          <p className="text-[11px] text-[#94A3B8]">
+            Graph-structural features from event transitions (legacy Phase 4 &quot;TAG&quot; — not Traditional Auto Grading).
+            {domain.legacy_tag_graph.model_usage.length > 0 && <> Used by {domain.legacy_tag_graph.model_usage.join(", ")}.</>}
+          </p>
+        </div>
+      )}
     </div>
   );
 }
@@ -248,7 +258,7 @@ export default function BssiAnalysisPage() {
 
             <section className="bg-white border border-[#FED7AA] rounded-2xl p-5 space-y-3">
               <p className="text-sm font-bold text-[#0F172A]">BSSI Domain Availability</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {DOMAIN_ORDER.map((key) => <DomainCard key={key} domain={data.domains[key]} />)}
               </div>
             </section>
@@ -266,7 +276,8 @@ export default function BssiAnalysisPage() {
               <p className="text-sm font-bold text-[#0F172A]">Model × Domain Usage Matrix</p>
               <p className="text-[11px] text-[#94A3B8]">
                 Derived from the model_usage fields above. A blank cell means that model does not consume that domain
-                (or has not been trained yet). "BSSM" is the not-yet-trained integrated model over BSSI Features.
+                (or has not been trained yet). &quot;BSSM&quot; is the not-yet-trained integrated model over BSSI Features.
+                The Sequential column includes the legacy Temporal Assessment Graph features; &quot;TAG-based LR&quot; is the legacy Phase 4 model name.
               </p>
               <table className="w-full text-[11px]">
                 <thead className="bg-[#FFF7ED] text-[#94A3B8] uppercase tracking-wide">

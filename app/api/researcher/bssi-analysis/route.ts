@@ -43,7 +43,13 @@ const TARGET_MODEL_ORDER = [
   "SVM", "XGBoost", "BSSM", "Traditional Auto Grading",
 ];
 
-const MATRIX_DOMAIN_KEYS = ["behavioral", "sequential", "tag_based", "semantic"] as const;
+// The scope defines three BSSI evidence domains: Behavioral, Sequential,
+// Semantic. The frozen artifact also carries a legacy `tag_based` group
+// (Temporal Assessment Graph — legacy Phase 4 terminology, NOT Traditional
+// Auto Grading). At the display level it is folded into Sequential evidence,
+// since it is derived from event transitions. The artifact key is unchanged.
+const MATRIX_DOMAIN_KEYS = ["behavioral", "sequential", "semantic"] as const;
+const SEQUENTIAL_SOURCE_KEYS = ["sequential", "tag_based"] as const;
 
 // Strips an "(EXP-A)"/"(EXP-B)" suffix so "LSTM (EXP-B)" matches target "LSTM".
 function normalizeModelUsageName(name: string): string {
@@ -62,10 +68,12 @@ function relabel(text: string): string {
 function buildMatrix(groups: BssaGroups) {
   return TARGET_MODEL_ORDER.map((modelName) => {
     const usesDomain: Record<string, boolean> = {};
-    for (const key of MATRIX_DOMAIN_KEYS) {
+    const uses = (key: string) => {
       const group = groups[key as keyof BssaGroups] as { model_usage: string[] } | undefined;
-      const usage = group?.model_usage ?? [];
-      usesDomain[key] = usage.some((u) => normalizeModelUsageName(u) === modelName);
+      return (group?.model_usage ?? []).some((u) => normalizeModelUsageName(u) === modelName);
+    };
+    for (const key of MATRIX_DOMAIN_KEYS) {
+      usesDomain[key] = key === "sequential" ? SEQUENTIAL_SOURCE_KEYS.some(uses) : uses(key);
     }
     const trained = artifact.model_comparison.models.some((m) => m.name === modelName);
     return { model: modelName, uses_domain: usesDomain, trained };
@@ -85,20 +93,33 @@ export async function GET(request: NextRequest) {
     evaluation_purpose: artifact.evaluation_purpose,
     label_validity: artifact.label_validity,
     confirmatory_analysis_allowed: artifact.confirmatory_analysis_allowed,
-    data_warning: artifact.data_warning,
+    // Page-specific warning. The artifact's generic data_warning mentions
+    // "BSSA integration deferred", which is stale terminology for this page.
+    data_warning:
+      "PILOT ONLY — NOT FINAL RESEARCH RESULTS. Domain inventory comes from the frozen Phase 4 pilot " +
+      "artifact (10 learners, proxy_behavioral labels). No BSSI Features or BSSM exist yet.",
 
     framework: "BSSI",
-    framework_note: relabel(artifact.bssa_features.note),
+    // Overrides the artifact note ("... not an analysis dimension"), which
+    // contradicts Master Scope §6.5: BSSI is the fifth Analysis path.
+    framework_note:
+      "BSSI is the fifth Analysis path: it constructs integrated Behavioral + Sequential + Semantic " +
+      "Features from the canonical dataset, which BSSM (not yet designed) will consume.",
     conceptual_flow: "Canonical Dataset -> BSSI Analysis -> BSSI Features (Behavioral + Sequential + Semantic) -> BSSM -> BSSI Result",
     conceptual_flow_note: "2C3L is a separate assessment framework, not a fourth BSSI feature-group dimension. See Assessment Analysis for 2C3L.",
 
     domains: {
       behavioral: groups.behavioral,
-      sequential: groups.sequential,
-      tag_based: groups.tag_based,
+      sequential: { ...groups.sequential, legacy_tag_graph: groups.tag_based },
       semantic: groups.semantic,
     },
-    combined: { ...groups.combined, label: relabel(groups.combined.label), description: relabel(groups.combined.description), note: relabel(groups.combined.note) },
+    combined: {
+      ...groups.combined,
+      label: relabel(groups.combined.label),
+      // The artifact description is in Thai; the researcher UI is English.
+      description: "Integration of all BSSI feature groups into one model — not implemented in Phase 4.",
+      note: relabel(groups.combined.note),
+    },
 
     model_domain_matrix: buildMatrix(groups),
   });

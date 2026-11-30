@@ -80,15 +80,6 @@ function fmtParams(n: number | null): string {
   return n.toLocaleString();
 }
 
-/** Pick highlight class: best gets emerald, second-best gets sky */
-function rankClass(vals: (number | null)[], myVal: number | null, ascending = false): string {
-  if (myVal == null) return "";
-  const sorted = [...vals].filter((v): v is number => v != null).sort((a, b) => ascending ? a - b : b - a);
-  if (sorted[0] === myVal) return "font-bold text-emerald-700";
-  if (sorted[1] === myVal) return "font-semibold text-sky-700";
-  return "";
-}
-
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
@@ -172,10 +163,6 @@ export default function ReportSummaryPage() {
 
   // Model comparison helpers — only used after data is loaded
   const models = data?.model_comparison.models ?? [];
-  const aucVals    = models.map(m => m.roc_auc);
-  const prAucVals  = models.map(m => m.pr_auc);
-  const f1Vals     = models.map(m => m.f1);
-  const accVals    = models.map(m => m.accuracy);
 
   return (
     <div className="min-h-screen bg-[#FFF7ED]">
@@ -300,7 +287,7 @@ export default function ReportSummaryPage() {
                 </div>
               ) : (
                 <div className="px-6 py-5 text-center text-xs text-[#94A3B8]">
-                  sequence_manifest_v1.json not found — run mock pipeline to generate.
+                  Dataset characteristics unavailable — <code className="font-mono">notebooks/data/sequences/sequence_manifest_v1.json</code> is not in the repository.
                 </div>
               )}
             </section>
@@ -325,10 +312,17 @@ export default function ReportSummaryPage() {
                 )}
               </div>
 
-              {/* Legend */}
-              <div className="px-6 py-2 border-b border-[#F1F5F9] flex gap-4 text-[10px] text-[#64748B]">
-                <span><strong className="text-emerald-700">Bold green</strong> = best</span>
-                <span><strong className="text-sky-700">Blue</strong> = 2nd best</span>
+              {/* Source — no best / 2nd-best highlighting: pilot metrics on proxy
+                  labels must not read as a model ranking (Master Scope §18). */}
+              <div className="px-6 py-2 border-b border-[#F1F5F9] text-[10px] text-[#64748B] space-y-0.5">
+                <p>
+                  Source: <code className="font-mono">notebooks/models/sequence/comparison/model_comparison_v1.csv</code>
+                  {data.model_comparison.created_at_utc && <> · created {new Date(data.model_comparison.created_at_utc).toLocaleDateString()}</>}
+                </p>
+                <p className="text-amber-700">
+                  This is a different pipeline run from the frozen Phase 4 summary on Model Results (different test set), so the two
+                  tables are not comparable. Metrics are not a model ranking.
+                </p>
               </div>
 
               {/* Table */}
@@ -359,16 +353,16 @@ export default function ReportSummaryPage() {
                           <td className="px-4 py-2.5 font-mono text-[#64748B] text-[11px]">
                             {m.feature_set}
                           </td>
-                          <td className={`px-4 py-2.5 tabular-nums ${rankClass(accVals, m.accuracy)}`}>
+                          <td className="px-4 py-2.5 tabular-nums text-[#0F172A]">
                             {pct(m.accuracy)}
                           </td>
-                          <td className={`px-4 py-2.5 tabular-nums ${rankClass(f1Vals, m.f1)}`}>
+                          <td className="px-4 py-2.5 tabular-nums text-[#0F172A]">
                             {fmt3(m.f1)}
                           </td>
-                          <td className={`px-4 py-2.5 tabular-nums ${rankClass(aucVals, m.roc_auc)}`}>
+                          <td className="px-4 py-2.5 tabular-nums text-[#0F172A]">
                             {fmt3(m.roc_auc)}
                           </td>
-                          <td className={`px-4 py-2.5 tabular-nums ${rankClass(prAucVals, m.pr_auc)}`}>
+                          <td className="px-4 py-2.5 tabular-nums text-[#0F172A]">
                             {fmt3(m.pr_auc)}
                           </td>
                           <td className="px-4 py-2.5 tabular-nums text-[#475569]">
