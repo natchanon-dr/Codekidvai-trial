@@ -199,24 +199,8 @@ const NAV_ITEMS: NavItem[] = [
     ),
     available: true,
   },
-  // 13 — M5.31A: Teacher Review already exists as a working page/route
-  // (app/researcher/teacher-review); it was simply missing from this nav.
-  // No backend/page changes here, navigation entry only.
   {
     stepNumber: 13,
-    title: "Teacher Review",
-    description: "Review teacher-confirmed labels and overrides against pilot proxy_behavioral predictions.",
-    href: "/researcher/teacher-review",
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className="w-6 h-6 text-[#F37021]">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
-    ),
-    available: true,
-  },
-  // 14
-  {
-    stepNumber: 14,
     title: "Hypothesis Summary",
     description: "Review research hypotheses, evaluation criteria, and pilot-phase findings against the thesis research contract.",
     href: "/researcher/hypothesis-summary",
@@ -229,7 +213,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   // 15
   {
-    stepNumber: 15,
+    stepNumber: 14,
     title: "Research Summary",
     description: "Package validated research outputs — dataset profile, feature summaries, model comparison, and reproducibility metadata — into tables, figures, and captions suitable for research reporting.",
     href: "/researcher/report-summary",

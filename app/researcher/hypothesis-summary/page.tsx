@@ -91,7 +91,7 @@ const REQUIREMENTS_FOR_CONFIRMATORY: ReadonlyArray<{
   {
     text: "All five 2C3L criteria scored (c1, c2, l1, l2, l3) — no empty/unmeasurable keywords",
     status: () => "not_tracked",
-    detail: () => "See Teacher Review → Criteria Filled per record",
+    detail: () => "Not yet checked by the platform",
   },
 ];
 
