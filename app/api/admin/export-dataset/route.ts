@@ -4,12 +4,74 @@ import { requireAdminOrResearcher } from "@/lib/api-auth";
 import { convertRowsToCsv } from "@/lib/csv-utils";
 import { getLearningMode } from "@/lib/research-context";
 
-const viewMap: Record<string, string> = {
-  attempt: "vw_dataset_attempt_level",
-  session: "vw_dataset_session_level",
-  sequence: "vw_dataset_sequence_level",
-  raw_event: "vw_dataset_raw_event_log",
+// Each export reads a dataset view, ordered by the view's unique row key so
+// paging is stable. "sequence" reads the event-level view and is aggregated
+// to one row per session below — vw_dataset_raw_event_log is defined as
+// `select * from vw_dataset_sequence_level`, so exporting both views directly
+// produced two identical files.
+const viewMap: Record<string, { view: string; orderBy: string }> = {
+  attempt:   { view: "vw_dataset_attempt_level",  orderBy: "attempt_id" },
+  session:   { view: "vw_dataset_session_level",  orderBy: "session_id" },
+  sequence:  { view: "vw_dataset_sequence_level", orderBy: "event_id" },
+  raw_event: { view: "vw_dataset_raw_event_log",  orderBy: "event_id" },
 };
+
+// PostgREST caps one response (1000 rows here), and the export used to make a
+// single request, so event exports were silently truncated at 1000 rows.
+const PAGE_SIZE = 1000;
+
+async function fetchAllRows(
+  view: string,
+  orderBy: string,
+  batchCode: string | null,
+  batchCodes: string | null,
+): Promise<Record<string, unknown>[]> {
+  const codes = batchCodes ? batchCodes.split(",").map((s) => s.trim()).filter(Boolean) : null;
+  const rows: Record<string, unknown>[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    let query = supabaseAdmin.from(view).select("*").order(orderBy, { ascending: true }).range(from, from + PAGE_SIZE - 1);
+    if (codes) query = query.in("batch_code", codes);
+    else if (batchCode) query = query.eq("batch_code", batchCode);
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    rows.push(...((data ?? []) as Record<string, unknown>[]));
+    if (!data || data.length < PAGE_SIZE) return rows;
+  }
+}
+
+// Event-level columns that are summarised (not copied) into a sequence row.
+const EVENT_COLUMNS = new Set([
+  "event_id", "event_order", "event_type", "event_value",
+  "duration_from_start", "event_time", "metadata_json", "event_created_at",
+]);
+
+// One row per learning session: the session / learner / task context columns
+// plus the ordered event-type sequence.
+function toSequenceRows(eventRows: Record<string, unknown>[]): Record<string, unknown>[] {
+  const bySession = new Map<string, Record<string, unknown>[]>();
+  for (const r of eventRows) {
+    const sid = String(r.session_id);
+    const list = bySession.get(sid);
+    if (list) list.push(r); else bySession.set(sid, [r]);
+  }
+  const out: Record<string, unknown>[] = [];
+  for (const events of bySession.values()) {
+    events.sort((a, b) => Number(a.event_order) - Number(b.event_order));
+    const first = events[0];
+    const context: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(first)) if (!EVENT_COLUMNS.has(k)) context[k] = v;
+    const durations = events.map((e) => e.duration_from_start).filter((d): d is number => typeof d === "number");
+    out.push({
+      ...context,
+      event_count: events.length,
+      event_sequence: events.map((e) => e.event_type).join(" > "),
+      first_event_time: first.event_time ?? null,
+      last_event_time: events[events.length - 1].event_time ?? null,
+      max_duration_from_start: durations.length ? Math.max(...durations) : null,
+    });
+  }
+  return out.sort((a, b) => String(a.session_started_at ?? "").localeCompare(String(b.session_started_at ?? "")));
+}
 
 // Canonical 2C3L criterion keys and their weights (Draft-06, frozen)
 const CRITERION_WEIGHTS: Record<string, number> = {
@@ -245,18 +307,11 @@ export async function GET(request: NextRequest) {
       rows        = await exportOutcome(batchCode, batchCodes);
       sourceLabel = "trn_submissions+trn_submission_rubric_scores";
     } else {
-      const viewName = viewMap[type];
-      if (!viewName) throw new Error("Invalid dataset type.");
-      let query = supabaseAdmin.from(viewName).select("*");
-      if (batchCodes) {
-        query = query.in("batch_code", batchCodes.split(",").map((s) => s.trim()).filter(Boolean));
-      } else if (batchCode) {
-        query = query.eq("batch_code", batchCode);
-      }
-      const { data, error } = await query;
-      if (error) throw new Error(error.message);
-      rows        = (data ?? []) as Record<string, unknown>[];
-      sourceLabel = viewName;
+      const source = viewMap[type];
+      if (!source) throw new Error("Invalid dataset type.");
+      const viewRows = await fetchAllRows(source.view, source.orderBy, batchCode, batchCodes);
+      rows        = type === "sequence" ? toSequenceRows(viewRows) : viewRows;
+      sourceLabel = type === "sequence" ? `${source.view} (aggregated per session)` : source.view;
     }
 
     await supabaseAdmin.from("trn_dataset_exports").insert({
