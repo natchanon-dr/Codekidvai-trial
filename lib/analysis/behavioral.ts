@@ -19,6 +19,7 @@
 // Data source: trn_learning_sessions, trn_attempts, trn_event_logs
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { fetchAllPages } from "@/lib/supabase-paging";
 import { DatasetNotFoundError, InsufficientDataError } from "./types";
 import { fetchDataset, persistResult } from "./assessment";
 import type { StepContext } from "./types";
@@ -135,35 +136,41 @@ export async function runBehavioralAnalysis(ctx: StepContext): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function fetchBehavioralSessions(taskSetId: string): Promise<SessionRow[]> {
-  const { data, error } = await supabaseAdmin
-    .from("trn_learning_sessions")
-    .select("session_id, profile_id, duration_seconds, status")
-    .eq("batch_id", taskSetId)
-    .not("profile_id", "is", null);
-  if (error) throw new Error(`Session fetch failed: ${error.message}`);
-  return (data ?? []) as SessionRow[];
+  return fetchAllPages<SessionRow>((from, to) =>
+    supabaseAdmin
+      .from("trn_learning_sessions")
+      .select("session_id, profile_id, duration_seconds, status")
+      .eq("batch_id", taskSetId)
+      .not("profile_id", "is", null)
+      .order("session_id", { ascending: true })
+      .range(from, to),
+  );
 }
 
 async function fetchAttempts(sessionIds: string[]): Promise<AttemptRow[]> {
   if (sessionIds.length === 0) return [];
-  const { data, error } = await supabaseAdmin
-    .from("trn_attempts")
-    .select("attempt_id, session_id, is_correct, attempt_type, error_type")
-    .in("session_id", sessionIds);
-  if (error) throw new Error(`Attempt fetch failed: ${error.message}`);
-  return (data ?? []) as AttemptRow[];
+  return fetchAllPages<AttemptRow>((from, to) =>
+    supabaseAdmin
+      .from("trn_attempts")
+      .select("attempt_id, session_id, is_correct, attempt_type, error_type")
+      .in("session_id", sessionIds)
+      .order("attempt_id", { ascending: true })
+      .range(from, to),
+  );
 }
 
 async function fetchEventCounts(sessionIds: string[]): Promise<EventCountRow[]> {
   if (sessionIds.length === 0) return [];
   // PostgREST group-by: fetch all events, aggregate in application layer
   // (PostgREST v11 count() requires a specific header; aggregate in app for reliability)
-  const { data, error } = await supabaseAdmin
-    .from("trn_event_logs")
-    .select("session_id")
-    .in("session_id", sessionIds);
-  if (error) throw new Error(`Event fetch failed: ${error.message}`);
-  const raw = (data ?? []) as { session_id: string }[];
+  const raw = await fetchAllPages<{ session_id: string }>((from, to) =>
+    supabaseAdmin
+      .from("trn_event_logs")
+      .select("session_id")
+      .in("session_id", sessionIds)
+      .order("event_id", { ascending: true })
+      .range(from, to),
+  );
   const countMap = new Map<string, number>();
   for (const row of raw) {
     countMap.set(row.session_id, (countMap.get(row.session_id) ?? 0) + 1);

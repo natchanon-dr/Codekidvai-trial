@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { fetchAllPages } from "@/lib/supabase-paging";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 import { convertRowsToCsv } from "@/lib/csv-utils";
 import { getLearningMode } from "@/lib/research-context";
@@ -16,10 +17,8 @@ const viewMap: Record<string, { view: string; orderBy: string }> = {
   raw_event: { view: "vw_dataset_raw_event_log",  orderBy: "event_id" },
 };
 
-// PostgREST caps one response (1000 rows here), and the export used to make a
-// single request, so event exports were silently truncated at 1000 rows.
-const PAGE_SIZE = 1000;
-
+// One request returns at most 1000 rows, so event exports used to be
+// silently truncated; page through the whole view instead.
 async function fetchAllRows(
   view: string,
   orderBy: string,
@@ -27,16 +26,12 @@ async function fetchAllRows(
   batchCodes: string | null,
 ): Promise<Record<string, unknown>[]> {
   const codes = batchCodes ? batchCodes.split(",").map((s) => s.trim()).filter(Boolean) : null;
-  const rows: Record<string, unknown>[] = [];
-  for (let from = 0; ; from += PAGE_SIZE) {
-    let query = supabaseAdmin.from(view).select("*").order(orderBy, { ascending: true }).range(from, from + PAGE_SIZE - 1);
+  return fetchAllPages<Record<string, unknown>>((from, to) => {
+    let query = supabaseAdmin.from(view).select("*").order(orderBy, { ascending: true }).range(from, to);
     if (codes) query = query.in("batch_code", codes);
     else if (batchCode) query = query.eq("batch_code", batchCode);
-    const { data, error } = await query;
-    if (error) throw new Error(error.message);
-    rows.push(...((data ?? []) as Record<string, unknown>[]));
-    if (!data || data.length < PAGE_SIZE) return rows;
-  }
+    return query;
+  });
 }
 
 // Event-level columns that are summarised (not copied) into a sequence row.

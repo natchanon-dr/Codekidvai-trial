@@ -16,6 +16,7 @@
 // Data source: trn_learning_sessions, trn_event_logs
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { fetchAllPages } from "@/lib/supabase-paging";
 import { DatasetNotFoundError, InsufficientDataError } from "./types";
 import { fetchDataset, persistResult } from "./assessment";
 import type { StepContext } from "./types";
@@ -104,25 +105,29 @@ export async function runSequentialAnalysis(ctx: StepContext): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function fetchSequentialSessions(taskSetId: string): Promise<SessionRow[]> {
-  const { data, error } = await supabaseAdmin
-    .from("trn_learning_sessions")
-    .select("session_id, profile_id")
-    .eq("batch_id", taskSetId)
-    .not("profile_id", "is", null);
-  if (error) throw new Error(`Session fetch failed: ${error.message}`);
-  return (data ?? []) as SessionRow[];
+  return fetchAllPages<SessionRow>((from, to) =>
+    supabaseAdmin
+      .from("trn_learning_sessions")
+      .select("session_id, profile_id")
+      .eq("batch_id", taskSetId)
+      .not("profile_id", "is", null)
+      .order("session_id", { ascending: true })
+      .range(from, to),
+  );
 }
 
 async function fetchEvents(sessionIds: string[]): Promise<EventRow[]> {
   if (sessionIds.length === 0) return [];
-  const { data, error } = await supabaseAdmin
-    .from("trn_event_logs")
-    .select("session_id, event_type, event_order")
-    .in("session_id", sessionIds)
-    .order("session_id", { ascending: true })
-    .order("event_order", { ascending: true });
-  if (error) throw new Error(`Event fetch failed: ${error.message}`);
-  return (data ?? []) as EventRow[];
+  // (session_id, event_order) is UNIQUE, so this order is stable across pages.
+  return fetchAllPages<EventRow>((from, to) =>
+    supabaseAdmin
+      .from("trn_event_logs")
+      .select("session_id, event_type, event_order")
+      .in("session_id", sessionIds)
+      .order("session_id", { ascending: true })
+      .order("event_order", { ascending: true })
+      .range(from, to),
+  );
 }
 
 // ---------------------------------------------------------------------------
