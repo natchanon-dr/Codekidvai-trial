@@ -1,6 +1,6 @@
 import { supabase } from "@/lib/supabase-client";
 import type { EventLogInput } from "@/types/dataset";
-import { insertWithSequenceRetry } from "@/lib/sequence-retry";
+import { insertWithSequenceRetry, tryAtomicInsert } from "@/lib/sequence-retry";
 
 export function calculateDurationFromStart(startedAt: string): number {
   return Math.max(0, Math.round((Date.now() - new Date(startedAt).getTime()) / 1000));
@@ -45,6 +45,20 @@ export function logLearningEvent(input: EventLogInput): Promise<void> {
 }
 
 async function insertLearningEvent(input: EventLogInput, now: string): Promise<void> {
+  // Atomic path (migration 030) allocates event_order under the session lock
+  // and updates last_event_at itself.
+  const atomic = await tryAtomicInsert(() => supabase.rpc("insert_learning_event", {
+    p_session_id: input.session_id,
+    p_profile_id: input.profile_id,
+    p_task_id: input.task_id,
+    p_event_type: input.event_type,
+    p_event_value: input.event_value ?? null,
+    p_duration_from_start: input.duration_from_start ?? null,
+    p_metadata_json: input.metadata_json ?? null,
+    p_event_time: now,
+  }));
+  if (atomic) return;
+
   await insertWithSequenceRetry(async () => {
     const eventOrder = await getNextEventOrder(input.session_id);
     return supabase.from("trn_event_logs").insert({

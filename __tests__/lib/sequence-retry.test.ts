@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { insertWithSequenceRetry, retryDelayCapMs, UNIQUE_VIOLATION } from "@/lib/sequence-retry";
+import { insertWithSequenceRetry, retryDelayCapMs, tryAtomicInsert, UNIQUE_VIOLATION } from "@/lib/sequence-retry";
 
 const dup = { error: { code: UNIQUE_VIOLATION, message: "duplicate key" } };
 const ok = { error: null };
@@ -41,5 +41,21 @@ describe("insertWithSequenceRetry", () => {
     const tryInsert = vi.fn().mockResolvedValue(dup);
     await expect(insertWithSequenceRetry(tryInsert, { sleep: noSleep, maxRetries: 4 })).rejects.toThrow("duplicate key");
     expect(tryInsert).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("tryAtomicInsert", () => {
+  it("returns true when the RPC succeeds", async () => {
+    await expect(tryAtomicInsert(async () => ({ error: null }))).resolves.toBe(true);
+  });
+
+  it.each(["PGRST202", "42883"])("returns false (use fallback) when the RPC is missing: %s", async (code) => {
+    await expect(tryAtomicInsert(async () => ({ error: { code, message: "not found" } }))).resolves.toBe(false);
+  });
+
+  it("throws on any other RPC error (e.g. not the session owner)", async () => {
+    await expect(
+      tryAtomicInsert(async () => ({ error: { code: "42501", message: "Session not found or not owned by current user" } })),
+    ).rejects.toThrow("not owned");
   });
 });

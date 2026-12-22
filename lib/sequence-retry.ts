@@ -24,6 +24,27 @@ export function retryDelayCapMs(attempt: number): number {
 
 type InsertResult = { error: { code?: string; message: string } | null };
 
+// Preferred path: the DB allocates the number under a per-session advisory
+// lock (migration 030: insert_learning_event / insert_learning_attempt).
+// These error codes mean the function is not deployed on this database yet,
+// so the caller falls back to insertWithSequenceRetry.
+const MISSING_FUNCTION_CODES = new Set(["PGRST202", "42883"]);
+
+export function isMissingFunctionError(error: { code?: string } | null | undefined): boolean {
+  return !!error?.code && MISSING_FUNCTION_CODES.has(error.code);
+}
+
+/**
+ * Calls the atomic RPC; returns false (without throwing) when the RPC is not
+ * deployed so the caller can use its fallback. Any other error is thrown.
+ */
+export async function tryAtomicInsert(rpc: () => PromiseLike<InsertResult>): Promise<boolean> {
+  const { error } = await rpc();
+  if (!error) return true;
+  if (isMissingFunctionError(error)) return false;
+  throw new Error(error.message);
+}
+
 /**
  * Runs `tryInsert` (which must read the next number itself) until it succeeds.
  * Only unique violations are retried; any other error is thrown at once.
