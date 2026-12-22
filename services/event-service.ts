@@ -23,8 +23,28 @@ export async function getNextEventOrder(sessionId: string): Promise<number> {
   return (typeof top === "number" ? top : 0) + 1;
 }
 
-export async function logLearningEvent(input: EventLogInput): Promise<void> {
-  const now = new Date().toISOString();
+// Client events of one session are written one after another, in the order
+// they happened. Writing them concurrently (e.g. two quick hint reveals) made
+// both read the same max(event_order); the loser retried and was stored AFTER
+// the later action, so event_order no longer matched the real sequence that
+// Sequential Analysis reads.
+const sessionQueues = new Map<string, Promise<void>>();
+
+export function logLearningEvent(input: EventLogInput): Promise<void> {
+  // Timestamp the action when it happens, not when its queued write runs.
+  const eventTime = new Date().toISOString();
+  const previous = sessionQueues.get(input.session_id) ?? Promise.resolve();
+  const write = previous.catch(() => {}).then(() => insertLearningEvent(input, eventTime));
+  sessionQueues.set(input.session_id, write);
+  write
+    .catch(() => {})
+    .finally(() => {
+      if (sessionQueues.get(input.session_id) === write) sessionQueues.delete(input.session_id);
+    });
+  return write;
+}
+
+async function insertLearningEvent(input: EventLogInput, now: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     const eventOrder = await getNextEventOrder(input.session_id);
     const { error } = await supabase.from("trn_event_logs").insert({
