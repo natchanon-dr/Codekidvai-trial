@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
+import { fetchBatchSessionStats, statsForBatch } from "@/lib/analysis/batch-session-stats";
 import artifact from "@/lib/research-artifacts/phase4/phase4_ui_summary_v1.json";
 
 // ---------------------------------------------------------------------------
@@ -209,17 +210,9 @@ async function handleListMode(): Promise<NextResponse> {
   const classIds = [...new Set(dsRows.map((d) => d.class_id as string | null).filter((id): id is string => !!id))];
 
   // Counts are scoped to each dataset's own batch (task_set_id) — see computeTagSnapshot.
-  const allBatchIds = [...new Set(dsRows.map((d) => d.task_set_id as string | null).filter((id): id is string => !!id))];
-
-  const sessionsByBatch: Record<string, Array<{ session_id: string; profile_id: string }>> = {};
-  if (allBatchIds.length > 0) {
-    const { data: sessions } = await supabaseAdmin.from("trn_learning_sessions").select("batch_id, session_id, profile_id").in("batch_id", allBatchIds);
-    for (const s of sessions ?? []) {
-      const bid = s.batch_id as string;
-      if (!sessionsByBatch[bid]) sessionsByBatch[bid] = [];
-      sessionsByBatch[bid].push({ session_id: s.session_id as string, profile_id: s.profile_id as string });
-    }
-  }
+  const batchStats = await fetchBatchSessionStats(
+    dsRows.map((d) => d.task_set_id as string | null).filter((id): id is string => !!id),
+  );
 
   const classNameMap: Record<string, string> = {};
   if (classIds.length > 0) {
@@ -251,8 +244,7 @@ async function handleListMode(): Promise<NextResponse> {
   }
 
   const datasetRecords: TagDatasetRecord[] = dsRows.map((d) => {
-    const sessions = d.task_set_id ? (sessionsByBatch[d.task_set_id as string] ?? []) : [];
-    const learnerSet = new Set(sessions.map((s) => s.profile_id));
+    const stats = statsForBatch(batchStats, d.task_set_id as string | null);
     const dsRuns = runsByDataset[d.id as string] ?? [];
 
     return {
@@ -265,8 +257,8 @@ async function handleListMode(): Promise<NextResponse> {
       class_name: d.class_id ? (classNameMap[d.class_id as string] ?? null) : null,
       active: (d.active as boolean) ?? false,
       created_at: d.created_at as string,
-      session_count: sessions.length,
-      learner_count: learnerSet.size,
+      session_count: stats.session_count,
+      learner_count: stats.learner_count,
       usage_status: dsRuns.some((r) => r.status === "completed") ? "used" : "not_used",
       runs: dsRuns,
     };

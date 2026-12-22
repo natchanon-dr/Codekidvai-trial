@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
+import { fetchBatchSessionStats, statsForBatch } from "@/lib/analysis/batch-session-stats";
+import { fetchAllPages } from "@/lib/supabase-paging";
 import {
   BATCH_TYPE_VALUES,
   SET_FAMILY_VALUES,
@@ -142,17 +144,15 @@ async function queryScopedSummary(
   batchType: BatchType | null,
   taskType: TaskType | null,
 ): Promise<ScopedSummary> {
-  let query = supabaseAdmin
-    .from("vw_dataset_session_level")
-    .select("participant_code, session_id, batch_type, task_type");
-
-  if (batchType) query = query.eq("batch_type", batchType);
-  if (taskType) query = query.eq("task_type", taskType);
-
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
-
-  const rows = data ?? [];
+  // Paged: PostgREST caps a response at 1000 rows (lib/supabase-paging.ts).
+  const rows = await fetchAllPages<{ participant_code: string; session_id: string }>((from, to) => {
+    let query = supabaseAdmin
+      .from("vw_dataset_session_level")
+      .select("participant_code, session_id, batch_type, task_type");
+    if (batchType) query = query.eq("batch_type", batchType);
+    if (taskType) query = query.eq("task_type", taskType);
+    return query.order("session_id", { ascending: true }).range(from, to);
+  });
   const learners = new Set(rows.map((r) => r.participant_code as string));
   const sessions = new Set(rows.map((r) => r.session_id as string));
 
@@ -310,43 +310,13 @@ export async function GET(request: NextRequest) {
   let datasetList: DatasetRecord[] = [];
   const { data: rawDatasets, error: datasetError } = await datasetQuery;
   if (!datasetError && rawDatasets) {
-    // Bulk-fetch session/learner counts per unique class_id
     const classIds = [...new Set(rawDatasets.map((r) => r.class_id as string | null).filter(Boolean))] as string[];
-    const classStats = new Map<string, { session_count: number; learner_count: number }>();
-
-    if (classIds.length > 0) {
-      const { data: sets } = await supabaseAdmin
-        .from("tb_class_sets")
-        .select("class_id, batch_id")
-        .in("class_id", classIds);
-
-      if (sets && sets.length > 0) {
-        // Group batch_ids per class
-        const classBatches = new Map<string, string[]>();
-        for (const s of sets) {
-          const cid = s.class_id as string;
-          if (!classBatches.has(cid)) classBatches.set(cid, []);
-          classBatches.get(cid)!.push(s.batch_id as string);
-        }
-
-        const allBatchIds = sets.map((s) => s.batch_id as string);
-        const { data: sessions } = await supabaseAdmin
-          .from("trn_learning_sessions")
-          .select("batch_id, session_id, profile_id")
-          .in("batch_id", allBatchIds);
-
-        if (sessions) {
-          // Per-class counts
-          for (const [cid, bids] of classBatches) {
-            const bidSet = new Set(bids);
-            const rows = sessions.filter((s) => bidSet.has(s.batch_id as string));
-            const sessionSet = new Set(rows.map((r) => r.session_id as string));
-            const profileSet = new Set(rows.map((r) => r.profile_id as string));
-            classStats.set(cid, { session_count: sessionSet.size, learner_count: profileSet.size });
-          }
-        }
-      }
-    }
+    // Session / learner counts per dataset batch (task_set_id), paged — the
+    // same scope as Final Result and Sequential. Previously counted per class,
+    // so datasets sharing a class all showed the class-wide total.
+    const batchStats = await fetchBatchSessionStats(
+      rawDatasets.map((r) => r.task_set_id as string | null).filter((id): id is string => !!id),
+    );
 
     // Bulk-fetch class names
     const classNameMap = new Map<string, string>();
@@ -385,7 +355,7 @@ export async function GET(request: NextRequest) {
       .map((row) => {
         const cid = row.class_id ? String(row.class_id) : null;
         const tid = row.task_set_id ? String(row.task_set_id) : null;
-        const stats = cid ? (classStats.get(cid) ?? { session_count: 0, learner_count: 0 }) : { session_count: 0, learner_count: 0 };
+        const stats = statsForBatch(batchStats, tid);
         return {
           id: String(row.id),
           code: String(row.code),
