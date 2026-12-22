@@ -1,5 +1,6 @@
 import { supabase } from "@/lib/supabase-client";
 import type { EventLogInput } from "@/types/dataset";
+import { insertWithSequenceRetry } from "@/lib/sequence-retry";
 
 export function calculateDurationFromStart(startedAt: string): number {
   return Math.max(0, Math.round((Date.now() - new Date(startedAt).getTime()) / 1000));
@@ -7,9 +8,8 @@ export function calculateDurationFromStart(startedAt: string): number {
 
 // event_order is UNIQUE per session and is also written by the server routes
 // and the insert_block_event RPC. Use max + 1 and retry on a unique-violation
-// race instead of the old count + 1, which could collide or reuse numbers.
-const UNIQUE_VIOLATION = "23505";
-const MAX_ORDER_RETRIES = 5;
+// race (with backoff, lib/sequence-retry.ts) instead of the old count + 1,
+// which could collide or reuse numbers.
 
 export async function getNextEventOrder(sessionId: string): Promise<number> {
   const { data, error } = await supabase
@@ -45,9 +45,9 @@ export function logLearningEvent(input: EventLogInput): Promise<void> {
 }
 
 async function insertLearningEvent(input: EventLogInput, now: string): Promise<void> {
-  for (let attempt = 1; ; attempt++) {
+  await insertWithSequenceRetry(async () => {
     const eventOrder = await getNextEventOrder(input.session_id);
-    const { error } = await supabase.from("trn_event_logs").insert({
+    return supabase.from("trn_event_logs").insert({
       session_id: input.session_id,
       profile_id: input.profile_id,
       task_id: input.task_id,
@@ -58,8 +58,6 @@ async function insertLearningEvent(input: EventLogInput, now: string): Promise<v
       metadata_json: input.metadata_json ?? null,
       event_time: now,
     });
-    if (!error) break;
-    if (error.code !== UNIQUE_VIOLATION || attempt >= MAX_ORDER_RETRIES) throw error;
-  }
+  });
   await supabase.from("trn_learning_sessions").update({ last_event_at: now }).eq("session_id", input.session_id);
 }
