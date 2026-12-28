@@ -3,79 +3,57 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase-client";
+import { CRITERIA, type CriterionKey } from "@/lib/criteria";
 import { ResearcherBreadcrumb } from "@/app/researcher/_components/ResearcherBreadcrumb";
 
 // ---------------------------------------------------------------------------
 // Static content — 2C3L rubric design and at-risk prediction outcome plan
 // ---------------------------------------------------------------------------
 
-const RUBRIC_CRITERIA = [
-  {
-    id: "c1",
-    code: "C1",
-    label: "Computational Thinking",
-    weight: 20,
+// Names and weights come from lib/criteria.ts, the same source as the teacher
+// scoring popup. The wording below is a draft: no approved document defines the
+// low / high anchors yet, so the page labels it as such.
+const CRITERION_TEXT: Record<CriterionKey, { color: string; dot: string; description: string; scoreLow: string; scoreHigh: string }> = {
+  c1_correctness_result: {
     color: "bg-violet-100 text-violet-700 border-violet-200",
     dot: "bg-violet-500",
-    description:
-      "Learner demonstrates decomposition, pattern recognition, abstraction, and algorithmic thinking when designing SQL queries or block programs.",
-    keywords: ["decompose", "pattern", "abstract", "algorithm", "step-by-step"],
-    scoreLow:  "No evidence of structured problem breakdown; trial-and-error only.",
-    scoreHigh: "Systematic decomposition evident; solution generalises beyond the given task.",
+    description: "Whether the answer produces the result the task asks for.",
+    scoreLow:  "Does not run, or returns the wrong result.",
+    scoreHigh: "Returns exactly the required result.",
   },
-  {
-    id: "c2",
-    code: "C2",
-    label: "Coding Competency",
-    weight: 20,
+  c2_semantic_consistency: {
     color: "bg-sky-100 text-sky-700 border-sky-200",
     dot: "bg-sky-500",
-    description:
-      "Correctness, syntax accuracy, and appropriate use of SQL / block constructs for the assigned task.",
-    keywords: ["correct", "syntax", "construct", "query", "valid"],
-    scoreLow:  "Repeated syntax errors; solution does not return correct result set.",
-    scoreHigh: "First-attempt correct solution with appropriate construct choice.",
+    description: "Whether the meaning of the answer matches what the task asks, beyond the output looking right.",
+    scoreLow:  "Uses tables, conditions or operations that do not match the question.",
+    scoreHigh: "Every part of the answer matches the intent of the question.",
   },
-  {
-    id: "l1",
-    code: "L1",
-    label: "Learning Engagement",
-    weight: 20,
+  l1_logical_reasoning: {
     color: "bg-amber-100 text-amber-700 border-amber-200",
     dot: "bg-amber-500",
-    description:
-      "Active participation: exploration of multiple approaches, voluntary use of hints, task completion.",
-    keywords: ["explore", "attempt", "engage", "complete", "voluntary"],
-    scoreLow:  "Minimal attempts; session abandoned before task completion.",
-    scoreHigh: "Multiple strategies explored; completes task and attempts extension.",
+    description: "Whether the conditions, joins and steps are put together in a sound, logical way.",
+    scoreLow:  "Steps are missing, contradictory or unrelated to each other.",
+    scoreHigh: "Steps follow logically and lead clearly to the solution.",
   },
-  {
-    id: "l2",
-    code: "L2",
-    label: "Learning Persistence",
-    weight: 20,
+  l2_learning_process: {
     color: "bg-rose-100 text-rose-700 border-rose-200",
     dot: "bg-rose-500",
-    description:
-      "Continuation through errors; recovery rate and self-correction without external help.",
-    keywords: ["persist", "recover", "retry", "self-correct", "resilience"],
-    scoreLow:  "Quits immediately after first error; requires repeated teacher intervention.",
-    scoreHigh: "Recovers independently from all errors; shows adaptive error-correction.",
+    description: "How the learner worked towards the answer, as seen in their attempts and corrections.",
+    scoreLow:  "Little sign of testing, correcting or improving the answer.",
+    scoreHigh: "Attempts show errors being understood and corrected step by step.",
   },
-  {
-    id: "l3",
-    code: "L3",
-    label: "Learning Transfer",
-    weight: 20,
+  l3_difficulty_complexity: {
     color: "bg-emerald-100 text-emerald-700 border-emerald-200",
     dot: "bg-emerald-500",
-    description:
-      "Application of learned concepts to novel tasks; generalisation beyond practised examples.",
-    keywords: ["transfer", "apply", "novel", "generalise", "new context"],
-    scoreLow:  "Cannot apply learned concept to even slightly varied task.",
-    scoreHigh: "Independently applies concept to unfamiliar context with minimal scaffolding.",
+    description: "How well the answer handles the level of difficulty the task requires.",
+    scoreLow:  "Handles only the simplest part of the task.",
+    scoreHigh: "Handles the full complexity the task requires.",
   },
-] as const;
+};
+
+const RUBRIC_CRITERIA = CRITERIA.map(({ key, code, label, max }) => ({
+  id: key, code, label, weight: max * 10, ...CRITERION_TEXT[key],
+}));
 
 const AT_RISK_THRESHOLD = 65; // total_2c3l_score < 65 → at-risk
 
@@ -284,7 +262,7 @@ export default function LearningOutcomesPage() {
             <div className="flex-1 min-w-[200px] space-y-2">
               <p className="text-sm text-[#475569] leading-relaxed">
                 A learner is classified as <strong>at-risk</strong> when their total 2C3L score
-                falls below {AT_RISK_THRESHOLD} out of 100 (sum of all five criteria, 20 pts each).
+                falls below {AT_RISK_THRESHOLD} out of 100 (five criteria weighted {RUBRIC_CRITERIA.map((c) => c.weight).join(" / ")}).
               </p>
               <p className="text-xs text-[#94A3B8]">
                 Source: <span className="font-mono">PHASE4_RESEARCH_CONTRACT_v1.md</span> ·
@@ -335,6 +313,9 @@ export default function LearningOutcomesPage() {
           <h2 className="text-sm font-bold text-[#0F172A] uppercase tracking-wide">
             2C3L Rubric Criteria
           </h2>
+          <p className="text-xs text-[#64748B]">
+            Names and weights are approved. Descriptions and low / high examples are draft wording, not yet approved.
+          </p>
 
           {RUBRIC_CRITERIA.map(c => (
             <section
@@ -364,18 +345,6 @@ export default function LearningOutcomesPage() {
                     <p className="text-[9px] font-bold text-emerald-500 uppercase tracking-wider mb-1">High score</p>
                     <p className="text-xs text-emerald-700">{c.scoreHigh}</p>
                   </div>
-                </div>
-
-                {/* Keywords */}
-                <div className="flex flex-wrap gap-1.5">
-                  {c.keywords.map(kw => (
-                    <span
-                      key={kw}
-                      className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#F8FAFC] border border-[#E2E8F0] text-[#64748B]"
-                    >
-                      {kw}
-                    </span>
-                  ))}
                 </div>
               </div>
             </section>
