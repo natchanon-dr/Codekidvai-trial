@@ -2,6 +2,7 @@ import { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import type { ScoreResult, ScoringRubric, RubricCriterionScore } from "@/types/dataset";
 import { BATCH_POLICY_COLUMNS, resolveBatchPolicy, type BatchPolicyRow, type EffectiveBatchPolicy } from "@/lib/batch-policy";
+import { insertWithSequenceRetry, tryAtomicInsert } from "@/lib/sequence-retry";
 
 export function normalizeAnswer(value: string): string {
   return value.trim().replace(/;$/g, "").replace(/\s+/g, " ").toLowerCase();
@@ -235,11 +236,10 @@ export async function insertRubricScores(params: {
 // max + 1 (count + 1 reused numbers after gaps), and an insert that loses a
 // race to a concurrent writer — the client, another route, or the
 // insert_block_event RPC — hits the unique constraint and is retried with a
-// fresh number instead of failing the student's action.
+// fresh number (with backoff, see lib/sequence-retry.ts) instead of failing
+// the student's action.
 // ---------------------------------------------------------------------------
 
-const UNIQUE_VIOLATION = "23505";
-const MAX_ORDER_RETRIES = 5;
 
 async function nextSequenceNumber(
   table: "trn_attempts" | "trn_event_logs",
@@ -265,12 +265,10 @@ async function insertWithNextNumber(
   row: Record<string, unknown>,
   client?: SupabaseClient,
 ): Promise<void> {
-  for (let attempt = 1; ; attempt++) {
+  await insertWithSequenceRetry(async () => {
     const n = await nextSequenceNumber(table, column, sessionId, client);
-    const { error } = await db(client).from(table).insert({ ...row, [column]: n });
-    if (!error) return;
-    if (error.code !== UNIQUE_VIOLATION || attempt >= MAX_ORDER_RETRIES) throw new Error(error.message);
-  }
+    return db(client).from(table).insert({ ...row, [column]: n });
+  });
 }
 
 export async function getNextAttemptNo(sessionId: string, client?: SupabaseClient): Promise<number> {
@@ -310,6 +308,19 @@ export async function insertServerEvent(
 ) {
   const c = db(client);
   const now = new Date().toISOString();
+  // Atomic path (migration 030) also updates last_event_at.
+  const atomic = await tryAtomicInsert(() => c.rpc("insert_learning_event", {
+    p_session_id: params.session_id,
+    p_profile_id: params.profile_id,
+    p_task_id: params.task_id,
+    p_event_type: params.event_type,
+    p_event_value: params.event_value ?? null,
+    p_duration_from_start: params.duration_from_start ?? null,
+    p_metadata_json: params.metadata_json ?? null,
+    p_event_time: now,
+  }));
+  if (atomic) return;
+
   await insertWithNextNumber("trn_event_logs", "event_order", params.session_id, {
     session_id: params.session_id,
     profile_id: params.profile_id,
@@ -340,6 +351,21 @@ export async function insertServerAttempt(
   },
   client?: SupabaseClient,
 ) {
+  const atomic = await tryAtomicInsert(() => db(client).rpc("insert_learning_attempt", {
+    p_session_id: params.session_id,
+    p_profile_id: params.profile_id,
+    p_task_id: params.task_id,
+    p_attempt_type: params.attempt_type,
+    p_answer_text: params.answer_text,
+    p_answer_json: params.answer_json ?? null,
+    p_is_correct: params.is_correct,
+    p_score: params.score,
+    p_error_type: params.error_type ?? null,
+    p_error_message: params.error_message ?? null,
+    p_execution_time_ms: params.execution_time_ms ?? null,
+  }));
+  if (atomic) return;
+
   await insertWithNextNumber("trn_attempts", "attempt_no", params.session_id, {
     session_id: params.session_id,
     profile_id: params.profile_id,

@@ -1,5 +1,6 @@
 import { supabase } from "@/lib/supabase-client";
 import type { EventLogInput } from "@/types/dataset";
+import { insertWithSequenceRetry, tryAtomicInsert } from "@/lib/sequence-retry";
 
 export function calculateDurationFromStart(startedAt: string): number {
   return Math.max(0, Math.round((Date.now() - new Date(startedAt).getTime()) / 1000));
@@ -7,9 +8,8 @@ export function calculateDurationFromStart(startedAt: string): number {
 
 // event_order is UNIQUE per session and is also written by the server routes
 // and the insert_block_event RPC. Use max + 1 and retry on a unique-violation
-// race instead of the old count + 1, which could collide or reuse numbers.
-const UNIQUE_VIOLATION = "23505";
-const MAX_ORDER_RETRIES = 5;
+// race (with backoff, lib/sequence-retry.ts) instead of the old count + 1,
+// which could collide or reuse numbers.
 
 export async function getNextEventOrder(sessionId: string): Promise<number> {
   const { data, error } = await supabase
@@ -45,9 +45,23 @@ export function logLearningEvent(input: EventLogInput): Promise<void> {
 }
 
 async function insertLearningEvent(input: EventLogInput, now: string): Promise<void> {
-  for (let attempt = 1; ; attempt++) {
+  // Atomic path (migration 030) allocates event_order under the session lock
+  // and updates last_event_at itself.
+  const atomic = await tryAtomicInsert(() => supabase.rpc("insert_learning_event", {
+    p_session_id: input.session_id,
+    p_profile_id: input.profile_id,
+    p_task_id: input.task_id,
+    p_event_type: input.event_type,
+    p_event_value: input.event_value ?? null,
+    p_duration_from_start: input.duration_from_start ?? null,
+    p_metadata_json: input.metadata_json ?? null,
+    p_event_time: now,
+  }));
+  if (atomic) return;
+
+  await insertWithSequenceRetry(async () => {
     const eventOrder = await getNextEventOrder(input.session_id);
-    const { error } = await supabase.from("trn_event_logs").insert({
+    return supabase.from("trn_event_logs").insert({
       session_id: input.session_id,
       profile_id: input.profile_id,
       task_id: input.task_id,
@@ -58,8 +72,6 @@ async function insertLearningEvent(input: EventLogInput, now: string): Promise<v
       metadata_json: input.metadata_json ?? null,
       event_time: now,
     });
-    if (!error) break;
-    if (error.code !== UNIQUE_VIOLATION || attempt >= MAX_ORDER_RETRIES) throw error;
-  }
+  });
   await supabase.from("trn_learning_sessions").update({ last_event_at: now }).eq("session_id", input.session_id);
 }
