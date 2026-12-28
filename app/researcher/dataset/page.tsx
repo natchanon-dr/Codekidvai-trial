@@ -316,7 +316,7 @@ export default function ResearcherDatasetPage() {
       </header>
 
       <main className="max-w-5xl mx-auto px-4 py-8 space-y-6">
-        <ResearcherBreadcrumb current="Dataset Export" />
+        <ResearcherBreadcrumb current="Dataset Export" showExclusions />
         <section>
           <h1 className="text-2xl font-bold text-[#0F172A]">Dataset Export</h1>
           <p className="text-sm text-[#64748B] mt-1">Filter batches, select the ones you need, then click Export.</p>

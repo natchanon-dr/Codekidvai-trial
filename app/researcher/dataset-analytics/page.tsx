@@ -1710,7 +1710,7 @@ export default function DatasetAnalyticsPage() {
       </header>
 
       <main className="max-w-6xl mx-auto px-4 py-8 space-y-6">
-        <ResearcherBreadcrumb current="Dataset Analytics" />
+        <ResearcherBreadcrumb current="Dataset Analytics" showExclusions />
 
         {/* ── Title row: left = title/desc, right = Create button ── */}
         <div className="flex flex-row items-start justify-between gap-4">

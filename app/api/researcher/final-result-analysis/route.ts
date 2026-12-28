@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withoutExcludedAccounts } from "@/lib/research-exclusions";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 import { fetchBatchSessionStats, statsForBatch } from "@/lib/analysis/batch-session-stats";
 import artifact from "@/lib/research-artifacts/phase4/phase4_ui_summary_v1.json";
@@ -129,7 +130,7 @@ async function computeTagSnapshot(datasetId: string): Promise<{
     .select("session_id, profile_id, batch_id")
     .in("batch_id", batchIds);
 
-  const sessionRows = sessions ?? [];
+  const sessionRows = withoutExcludedAccounts(sessions ?? []);
   const profileIds = [...new Set(sessionRows.map((s) => s.profile_id as string))];
   const sessionIds = sessionRows.map((s) => s.session_id as string);
 

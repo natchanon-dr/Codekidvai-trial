@@ -366,7 +366,7 @@ export default function SequentialAnalysisPage() {
       </header>
 
       <main className="max-w-5xl mx-auto px-6 py-8 space-y-6">
-        <ResearcherBreadcrumb current="Sequential Analysis" />
+        <ResearcherBreadcrumb current="Sequential Analysis" showExclusions />
 
         {/* Title */}
         <div>

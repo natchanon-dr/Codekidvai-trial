@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withoutExcludedAccounts } from "@/lib/research-exclusions";
 import { fetchAllPages } from "@/lib/supabase-paging";
 
 export type BatchSessionRow = { batch_id: string; session_id: string; profile_id: string };
@@ -49,5 +50,5 @@ export async function fetchBatchSessionStats(batchIds: string[]): Promise<Map<st
       .order("session_id", { ascending: true })
       .range(from, to),
   );
-  return summarizeBatchSessions(rows);
+  return summarizeBatchSessions(withoutExcludedAccounts(rows));
 }

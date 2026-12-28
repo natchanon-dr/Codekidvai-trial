@@ -16,6 +16,7 @@
 // Data source: trn_learning_sessions, trn_event_logs
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withoutExcludedAccounts } from "@/lib/research-exclusions";
 import { fetchAllPages } from "@/lib/supabase-paging";
 import { DatasetNotFoundError, InsufficientDataError } from "./types";
 import { fetchDataset, persistResult } from "./assessment";
@@ -105,7 +106,7 @@ export async function runSequentialAnalysis(ctx: StepContext): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function fetchSequentialSessions(taskSetId: string): Promise<SessionRow[]> {
-  return fetchAllPages<SessionRow>((from, to) =>
+  return withoutExcludedAccounts(await fetchAllPages<SessionRow>((from, to) =>
     supabaseAdmin
       .from("trn_learning_sessions")
       .select("session_id, profile_id")
@@ -113,7 +114,7 @@ async function fetchSequentialSessions(taskSetId: string): Promise<SessionRow[]>
       .not("profile_id", "is", null)
       .order("session_id", { ascending: true })
       .range(from, to),
-  );
+  ));
 }
 
 async function fetchEvents(sessionIds: string[]): Promise<EventRow[]> {

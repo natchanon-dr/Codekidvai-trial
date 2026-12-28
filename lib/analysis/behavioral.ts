@@ -19,6 +19,7 @@
 // Data source: trn_learning_sessions, trn_attempts, trn_event_logs
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withoutExcludedAccounts } from "@/lib/research-exclusions";
 import { fetchAllPages } from "@/lib/supabase-paging";
 import { DatasetNotFoundError, InsufficientDataError } from "./types";
 import { fetchDataset, persistResult } from "./assessment";
@@ -136,7 +137,7 @@ export async function runBehavioralAnalysis(ctx: StepContext): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function fetchBehavioralSessions(taskSetId: string): Promise<SessionRow[]> {
-  return fetchAllPages<SessionRow>((from, to) =>
+  return withoutExcludedAccounts(await fetchAllPages<SessionRow>((from, to) =>
     supabaseAdmin
       .from("trn_learning_sessions")
       .select("session_id, profile_id, duration_seconds, status")
@@ -144,7 +145,7 @@ async function fetchBehavioralSessions(taskSetId: string): Promise<SessionRow[]>
       .not("profile_id", "is", null)
       .order("session_id", { ascending: true })
       .range(from, to),
-  );
+  ));
 }
 
 async function fetchAttempts(sessionIds: string[]): Promise<AttemptRow[]> {

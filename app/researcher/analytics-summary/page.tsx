@@ -319,7 +319,7 @@ export default function FeatureAnalyticsPage() {
       </header>
 
       <main className="max-w-5xl mx-auto px-4 py-8 space-y-6">
-        <ResearcherBreadcrumb current="Feature Analytics" />
+        <ResearcherBreadcrumb current="Feature Analytics" showExclusions />
 
         <div>
           <h1 className="text-2xl font-bold text-[#0F172A]">Feature Analytics</h1>

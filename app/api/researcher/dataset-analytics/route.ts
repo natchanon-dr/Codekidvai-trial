@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withoutExcludedAccounts } from "@/lib/research-exclusions";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 import { fetchBatchSessionStats, statsForBatch } from "@/lib/analysis/batch-session-stats";
 import { fetchAllPages } from "@/lib/supabase-paging";
@@ -145,14 +146,14 @@ async function queryScopedSummary(
   taskType: TaskType | null,
 ): Promise<ScopedSummary> {
   // Paged: PostgREST caps a response at 1000 rows (lib/supabase-paging.ts).
-  const rows = await fetchAllPages<{ participant_code: string; session_id: string }>((from, to) => {
+  const rows = withoutExcludedAccounts(await fetchAllPages<{ participant_code: string; session_id: string }>((from, to) => {
     let query = supabaseAdmin
       .from("vw_dataset_session_level")
       .select("participant_code, session_id, batch_type, task_type");
     if (batchType) query = query.eq("batch_type", batchType);
     if (taskType) query = query.eq("task_type", taskType);
     return query.order("session_id", { ascending: true }).range(from, to);
-  });
+  }));
   const learners = new Set(rows.map((r) => r.participant_code as string));
   const sessions = new Set(rows.map((r) => r.session_id as string));
 

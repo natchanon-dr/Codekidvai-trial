@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withoutExcludedAccounts } from "@/lib/research-exclusions";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 import { CRITERION_KEYS, hasAllCriteria, isLabelValidated } from "@/lib/label-validity";
 import { getCurrentTeacherScores } from "@/lib/teacher-scores";
@@ -48,13 +49,13 @@ export async function GET(req: NextRequest) {
     .from("trn_submissions")
     .select("submission_id, profile_id, batch_id, review_status, submitted_at");
   if (subErr) return NextResponse.json({ error: subErr.message }, { status: 500 });
-  const submissions = (subs ?? []) as {
+  const submissions = withoutExcludedAccounts((subs ?? []) as {
     submission_id: string;
     profile_id: string;
     batch_id: string;
     review_status: string;
     submitted_at: string | null;
-  }[];
+  }[]);
   if (submissions.length === 0) {
     return NextResponse.json({ records: [], summary: buildSummary([]) });
   }

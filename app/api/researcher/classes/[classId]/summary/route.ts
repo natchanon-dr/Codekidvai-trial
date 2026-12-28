@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withoutExcludedAccounts } from "@/lib/research-exclusions";
 
 type RouteContext = { params: Promise<{ classId: string }> };
 
@@ -24,15 +25,16 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
     }
 
     // Count sessions and learners from trn_learning_sessions
-    const { data: sessions, error: sessErr } = await supabaseAdmin
+    const { data: sessionRows, error: sessErr } = await supabaseAdmin
       .from("trn_learning_sessions")
       .select("session_id, profile_id")
       .in("batch_id", batchIds);
 
     if (sessErr) throw sessErr;
+    const sessions = withoutExcludedAccounts(sessionRows ?? []);
 
     // Resolve participant_code for each unique profile_id
-    const profileIds = [...new Set((sessions ?? []).map((s) => s.profile_id as string))];
+    const profileIds = [...new Set(sessions.map((s) => s.profile_id as string))];
 
     let learnerCount = 0;
     if (profileIds.length > 0) {
@@ -45,7 +47,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
       learnerCount = codes.size;
     }
 
-    const sessionCount = new Set((sessions ?? []).map((s) => s.session_id as string)).size;
+    const sessionCount = new Set(sessions.map((s) => s.session_id as string)).size;
 
     return NextResponse.json({ session_count: sessionCount, learner_count: learnerCount });
   } catch (err) {

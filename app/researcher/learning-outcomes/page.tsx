@@ -246,7 +246,7 @@ export default function LearningOutcomesPage() {
       </header>
 
       <main className="max-w-4xl mx-auto px-4 py-8 space-y-8">
-        <ResearcherBreadcrumb current="Learning Outcomes" />
+        <ResearcherBreadcrumb current="Learning Outcomes" showExclusions />
 
         {/* Title */}
         <div className="flex flex-wrap items-start gap-3">
