@@ -3,7 +3,8 @@ import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { getBatchFamily as deriveBatchFamily } from "@/lib/batch-family";
 import { fetchAllByIds } from "@/lib/supabase-paging";
-import { canReviewSet } from "@/lib/teacher-access";
+import { canReviewSet, requireReviewAccess, STALE_ANSWER_MESSAGE } from "@/lib/teacher-access";
+import { getCurrentTeacherScores } from "@/lib/teacher-scores";
 import type { RubricScoreRow } from "@/types/dataset";
 
 type BatchFamily = "assignment" | "exam";
@@ -233,6 +234,7 @@ export async function GET(request: NextRequest) {
         .order("criterion_key", { ascending: true })
         .range(from, to),
     );
+    const teacherScores = await getCurrentTeacherScores(submissions);
     const rubricMap = new Map<string, RubricScoreRow[]>();
     for (const row of rubricRows) {
       const existing = rubricMap.get(row.submission_id) ?? [];
@@ -320,6 +322,9 @@ export async function GET(request: NextRequest) {
                     time_to_first_correct_sec: submission.time_to_first_correct_sec ?? null,
                     rubric_applied_version: submission.rubric_applied_version ?? null,
                     rubric_scores: rubricMap.get(submission.submission_id) ?? [],
+                    teacher_criterion_scores: Object.fromEntries(
+                      (teacherScores.bySubmission.get(submission.submission_id) ?? []).map((row) => [row.criterion_key, row.criterion_score]),
+                    ),
                   }
                 : null,
             };
@@ -365,7 +370,7 @@ export async function GET(request: NextRequest) {
       };
     });
 
-    return NextResponse.json({ classes: responseClasses });
+    return NextResponse.json({ classes: responseClasses, criterion_scoring_available: teacherScores.available });
   } catch (error) {
     console.error("Teacher submissions API error:", error);
     return NextResponse.json(
@@ -378,56 +383,6 @@ export async function GET(request: NextRequest) {
 function isReviewStatus(value: unknown): value is TaskReviewStatus {
   return value === "submitted" || value === "reviewed" || value === "completed";
 }
-
-async function requireReviewAccess(submission: SubmissionRow, profileId: string, role: string) {
-  if (role === "admin") return;
-
-  const { data: classRows, error: classError } = await supabaseAdmin
-    .from("tb_classes")
-    .select("class_id")
-    .eq("teacher_profile_id", profileId)
-    .eq("is_active", true);
-  if (classError) throw classError;
-
-  const classIds = (classRows ?? []).map((row) => row.class_id).filter(Boolean);
-  if (classIds.length === 0) throw new Error("Submission not found for this teacher.");
-
-  const { data: memberships, error: membershipError } = await supabaseAdmin
-    .from("tb_class_students")
-    .select("class_id")
-    .eq("profile_id", submission.profile_id)
-    .eq("status", "active")
-    .in("class_id", classIds);
-  if (membershipError) throw membershipError;
-  const sharedClassIds = (memberships ?? []).map((row) => row.class_id);
-  if (sharedClassIds.length === 0 || !submission.batch_id) throw new Error("Submission not found for this teacher.");
-
-  const [{ data: batch, error: batchError }, { data: links, error: linkError }] = await Promise.all([
-    supabaseAdmin
-      .from("mst_experiment_batches")
-      .select("created_by")
-      .eq("batch_id", submission.batch_id)
-      .maybeSingle(),
-    supabaseAdmin
-      .from("tb_class_sets")
-      .select("class_id")
-      .eq("batch_id", submission.batch_id)
-      .in("class_id", sharedClassIds)
-      .limit(1),
-  ]);
-  if (batchError) throw batchError;
-  if (linkError) throw linkError;
-  const allowed = canReviewSet({
-    role,
-    profileId,
-    setCreatedBy: batch?.created_by,
-    linkedToClass: (links ?? []).length > 0,
-  });
-  if (!allowed) throw new Error("Submission not found for this teacher.");
-}
-
-const STALE_ANSWER_MESSAGE =
-  "The student submitted a new answer after you opened this page. Reload to review the latest answer.";
 
 export async function PATCH(request: NextRequest) {
   try {

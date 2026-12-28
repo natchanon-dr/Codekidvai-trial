@@ -1,20 +1,18 @@
+import { CRITERIA } from "@/lib/criteria";
+
 // Validated-label gate (target contract D4, approved 2026-12-28).
 //
 // The label unit is learner × batch. A label is teacher-validated only when
 // EVERY submission in the learner-batch has review_status = 'completed' AND
-// each of those submissions has all five 2C3L criteria scored.
+// each of those submissions has all five 2C3L criteria scored BY A TEACHER on
+// the current answer (lib/teacher-scores.ts). Automatic scores never count.
 
-export const CRITERION_KEYS = [
-  "c1_correctness_result",
-  "c2_semantic_consistency",
-  "l1_logical_reasoning",
-  "l2_learning_process",
-  "l3_difficulty_complexity",
-] as const;
+export const CRITERION_KEYS = CRITERIA.map((criterion) => criterion.key);
 
 export interface LabelSubmission {
   review_status: string | null | undefined;
-  scoredKeys: Iterable<string>;
+  /** Criteria scored by a teacher on the current answer. */
+  teacherScoredKeys: Iterable<string>;
 }
 
 export function hasAllCriteria(scoredKeys: Iterable<string>): boolean {
@@ -26,6 +24,6 @@ export function hasAllCriteria(scoredKeys: Iterable<string>): boolean {
 export function isLabelValidated(submissions: readonly LabelSubmission[]): boolean {
   return (
     submissions.length > 0 &&
-    submissions.every((s) => s.review_status === "completed" && hasAllCriteria(s.scoredKeys))
+    submissions.every((s) => s.review_status === "completed" && hasAllCriteria(s.teacherScoredKeys))
   );
 }
