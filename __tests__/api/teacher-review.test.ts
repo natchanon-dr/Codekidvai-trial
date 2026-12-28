@@ -38,12 +38,15 @@ const CRITERIA = [
   "l3_difficulty_complexity",
 ];
 
-type Submission = { submission_id: string; profile_id: string; batch_id: string; review_status: string };
+type Submission = { submission_id: string; profile_id: string; batch_id: string; review_status: string; submitted_at: string };
 
 function makeChain(result: { data: unknown; error: null }) {
   const chain = {
     select: vi.fn(() => chain),
     in: vi.fn(() => chain),
+    order: vi.fn(() => chain),
+    range: vi.fn(() => chain),
+    limit: vi.fn(() => chain),
     then: (resolve: (v: typeof result) => void) => Promise.resolve(result).then(resolve),
   };
   return chain;
@@ -52,11 +55,13 @@ function makeChain(result: { data: unknown; error: null }) {
 /** Fully scored, teacher-reviewed submissions for the given (profile, batch) pairs. */
 function setupMocks(
   pairs: Array<{ profile_id: string; batch_id: string; review_status?: string; criteria?: string[] }>,
+  autoOnly = false,
 ) {
   const submissions: Submission[] = pairs.map((p, i) => ({
     submission_id: `sub-${i}`,
     profile_id: p.profile_id,
     batch_id: p.batch_id,
+    submitted_at: "v1",
     review_status: p.review_status ?? "completed",
   }));
   const rubricRows = submissions.flatMap((s, i) =>
@@ -78,7 +83,8 @@ function setupMocks(
 
   const byTable: Record<string, unknown> = {
     trn_submissions: submissions,
-    trn_submission_rubric_scores: rubricRows,
+    trn_submission_rubric_scores: autoOnly ? rubricRows : [],
+    trn_teacher_criterion_scores: autoOnly ? [] : rubricRows.map((r) => ({ ...r, answer_submitted_at: "v1" })),
     mst_profiles: profiles,
     mst_experiment_batches: batches,
   };
@@ -180,7 +186,7 @@ describe("GET /api/researcher/teacher-review — validated-label gate (D4)", () 
     const { record, summary } = await getRecord();
     expect(record.reviewed_count).toBe(1);
     expect(record.is_teacher_reviewed).toBe(false);
-    expect(record.label_validity).toBe("pilot_only");
+    expect(record.label_validity).not.toBe("teacher_reviewed");
     expect(summary.teacher_reviewed).toBe(0);
     expect(summary.teacher_reviewed_participants).toBe(0);
   });
@@ -189,6 +195,14 @@ describe("GET /api/researcher/teacher-review — validated-label gate (D4)", () 
     setupMocks([p, { ...p, criteria: CRITERIA.slice(0, 4) }]);
     const { record } = await getRecord();
     expect(record.is_teacher_reviewed).toBe(false);
+    expect(record.label_validity).toBe("invalid");
+  });
+  it("never validates a label from automatic scores, even when every submission is completed", async () => {
+    setupMocks([p, p], true);
+    const { record, summary } = await getRecord();
+    expect(record.reviewed_count).toBe(2);
+    expect(record.is_teacher_reviewed).toBe(false);
     expect(record.label_validity).toBe("pilot_only");
+    expect(summary.teacher_reviewed_participants).toBe(0);
   });
 });

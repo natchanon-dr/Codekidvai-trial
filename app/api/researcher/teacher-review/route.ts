@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 import { CRITERION_KEYS, hasAllCriteria, isLabelValidated } from "@/lib/label-validity";
+import { getCurrentTeacherScores } from "@/lib/teacher-scores";
 
 // ---------------------------------------------------------------------------
 // GET /api/researcher/teacher-review
@@ -9,9 +10,12 @@ import { CRITERION_KEYS, hasAllCriteria, isLabelValidated } from "@/lib/label-va
 //
 // is_teacher_reviewed = every submission for that learner-batch has
 //                       review_status = 'completed' and all five criteria
-//                       scored (lib/label-validity.ts, target contract D4).
+//                       scored by a teacher on the current answer
+//                       (lib/label-validity.ts, target contract D4).
 // total_2c3l_score    = sum(criterion_score) / sum(max_criterion_score) × 100
-//                       across ALL submissions in the learner-batch.
+//                       across ALL submissions in the learner-batch: teacher
+//                       scores when validated, automatic scores otherwise
+//                       (never a mix).
 // at_risk             = total_2c3l_score < 65  (null when scores incomplete)
 // ---------------------------------------------------------------------------
 
@@ -42,13 +46,14 @@ export async function GET(req: NextRequest) {
   // ── 1. Fetch all submissions ──────────────────────────────────────────────
   const { data: subs, error: subErr } = await supabaseAdmin
     .from("trn_submissions")
-    .select("submission_id, profile_id, batch_id, review_status");
+    .select("submission_id, profile_id, batch_id, review_status, submitted_at");
   if (subErr) return NextResponse.json({ error: subErr.message }, { status: 500 });
   const submissions = (subs ?? []) as {
     submission_id: string;
     profile_id: string;
     batch_id: string;
     review_status: string;
+    submitted_at: string | null;
   }[];
   if (submissions.length === 0) {
     return NextResponse.json({ records: [], summary: buildSummary([]) });
@@ -69,6 +74,12 @@ export async function GET(req: NextRequest) {
     const list = rubricBySubId.get(r.submission_id) ?? [];
     list.push(r);
     rubricBySubId.set(r.submission_id, list);
+  }
+
+  let teacherScores: Awaited<ReturnType<typeof getCurrentTeacherScores>>["bySubmission"];
+  try { teacherScores = (await getCurrentTeacherScores(submissions)).bySubmission; }
+  catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Teacher score fetch failed." }, { status: 500 });
   }
 
   // ── 3. Fetch profiles ────────────────────────────────────────────────────
@@ -118,13 +129,21 @@ export async function GET(req: NextRequest) {
     const participant_code = codeByProfile.get(g.profile_id) ?? g.profile_id;
     const batch_code       = codeByBatch.get(g.batch_id)     ?? g.batch_id;
 
-    // Aggregate rubric scores across all submissions in this group
+    const is_teacher_reviewed = isLabelValidated(
+      g.subs.map((s) => ({
+        review_status: s.review_status,
+        teacherScoredKeys: (teacherScores.get(s.submission_id) ?? []).map((r) => r.criterion_key),
+      })),
+    );
+
+    // Aggregate criterion scores across all submissions in this group
+    const scoreSource = is_teacher_reviewed ? teacherScores : rubricBySubId;
     let totalScore = 0;
     let maxScore   = 0;
     const seenKeys = new Set<string>();
 
     for (const sub of g.subs) {
-      const rows = rubricBySubId.get(sub.submission_id) ?? [];
+      const rows = scoreSource.get(sub.submission_id) ?? [];
       for (const r of rows) {
         totalScore += r.criterion_score;
         maxScore   += r.max_criterion_score;
@@ -133,12 +152,6 @@ export async function GET(req: NextRequest) {
     }
 
     const reviewed_count = g.subs.filter((s) => s.review_status === "completed").length;
-    const is_teacher_reviewed = isLabelValidated(
-      g.subs.map((s) => ({
-        review_status: s.review_status,
-        scoredKeys: (rubricBySubId.get(s.submission_id) ?? []).map((r) => r.criterion_key),
-      })),
-    );
     const criteria_filled     = seenKeys.size;
     const total_2c3l_score    = hasAllCriteria(seenKeys) && maxScore > 0
       ? Math.round((totalScore / maxScore) * 10000) / 100

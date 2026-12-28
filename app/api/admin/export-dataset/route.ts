@@ -4,6 +4,7 @@ import { fetchAllPages } from "@/lib/supabase-paging";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 import { convertRowsToCsv } from "@/lib/csv-utils";
 import { getLearningMode } from "@/lib/research-context";
+import { getCurrentTeacherScores } from "@/lib/teacher-scores";
 import { isLabelValidated, type LabelSubmission } from "@/lib/label-validity";
 
 // Each export reads a dataset view, ordered by the view's unique row key so
@@ -130,7 +131,7 @@ function buildOutcomeRow(
   // is_teacher_reviewed describes this submission; label_validity describes the
   // learner × batch label, which needs every submission reviewed and scored.
   const isTeacherReviewed = reviewStatus === "completed";
-  const labelSource   = criteriaCount === 0 ? "no_rubric" : "auto_generated";
+  const labelSource   = labelValidated ? "teacher_reviewed" : criteriaCount === 0 ? "no_rubric" : "auto_generated";
   const labelValidity = criteriaCount === 0
     ? "invalid"
     : labelValidated
@@ -276,20 +277,23 @@ async function exportOutcome(
     });
   }
 
-  // 6. Apply the validated-label gate per learner × batch
+  // 6. Apply the validated-label gate per learner × batch. A validated label
+  // exports the teacher's criterion scores; otherwise the automatic ones.
+  const teacherScores = (await getCurrentTeacherScores(submissions)).bySubmission;
   const labelKey = (s: { profile_id: string; batch_id: string }) => `${s.profile_id}__${s.batch_id}`;
   const labelGroups = new Map<string, LabelSubmission[]>();
   for (const s of submissions) {
     const group = labelGroups.get(labelKey(s)) ?? [];
     group.push({
       review_status: s.review_status,
-      scoredKeys: (rubricBySubmission.get(s.submission_id) ?? []).map((r) => r.criterion_key),
+      teacherScoredKeys: (teacherScores.get(s.submission_id) ?? []).map((r) => r.criterion_key),
     });
     labelGroups.set(labelKey(s), group);
   }
 
-  return submissions.map((s) =>
-    buildOutcomeRow(
+  return submissions.map((s) => {
+    const validated = isLabelValidated(labelGroups.get(labelKey(s)) ?? []);
+    return buildOutcomeRow(
       codeByProfileId.get(s.profile_id)      ?? s.profile_id,
       batchCodeById.get(s.batch_id)          ?? s.batch_id,
       codeByTaskId.get(s.task_id)            ?? s.task_id,
@@ -297,11 +301,11 @@ async function exportOutcome(
       setFamilyByBatchId.get(s.batch_id)     ?? null,
       s.submission_id,
       s.submitted_at,
-      rubricBySubmission.get(s.submission_id) ?? [],
+      (validated ? teacherScores : rubricBySubmission).get(s.submission_id) ?? [],
       s.review_status ?? undefined,
-      isLabelValidated(labelGroups.get(labelKey(s)) ?? []),
-    ),
-  );
+      validated,
+    );
+  });
 }
 
 export async function GET(request: NextRequest) {

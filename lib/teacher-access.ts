@@ -62,3 +62,57 @@ export function canReviewSet(params: {
 }): boolean {
   return params.role === "admin" || params.setCreatedBy === params.profileId || params.linkedToClass;
 }
+
+export async function requireReviewAccess(
+  submission: { profile_id: string; batch_id: string | null },
+  profileId: string,
+  role: string,
+) {
+  if (role === "admin") return;
+
+  const { data: classRows, error: classError } = await supabaseAdmin
+    .from("tb_classes")
+    .select("class_id")
+    .eq("teacher_profile_id", profileId)
+    .eq("is_active", true);
+  if (classError) throw classError;
+
+  const classIds = (classRows ?? []).map((row) => row.class_id).filter(Boolean);
+  if (classIds.length === 0) throw new Error("Submission not found for this teacher.");
+
+  const { data: memberships, error: membershipError } = await supabaseAdmin
+    .from("tb_class_students")
+    .select("class_id")
+    .eq("profile_id", submission.profile_id)
+    .eq("status", "active")
+    .in("class_id", classIds);
+  if (membershipError) throw membershipError;
+  const sharedClassIds = (memberships ?? []).map((row) => row.class_id);
+  if (sharedClassIds.length === 0 || !submission.batch_id) throw new Error("Submission not found for this teacher.");
+
+  const [{ data: batch, error: batchError }, { data: links, error: linkError }] = await Promise.all([
+    supabaseAdmin
+      .from("mst_experiment_batches")
+      .select("created_by")
+      .eq("batch_id", submission.batch_id)
+      .maybeSingle(),
+    supabaseAdmin
+      .from("tb_class_sets")
+      .select("class_id")
+      .eq("batch_id", submission.batch_id)
+      .in("class_id", sharedClassIds)
+      .limit(1),
+  ]);
+  if (batchError) throw batchError;
+  if (linkError) throw linkError;
+  const allowed = canReviewSet({
+    role,
+    profileId,
+    setCreatedBy: batch?.created_by,
+    linkedToClass: (links ?? []).length > 0,
+  });
+  if (!allowed) throw new Error("Submission not found for this teacher.");
+}
+
+export const STALE_ANSWER_MESSAGE =
+  "The student submitted a new answer after you opened this page. Reload to review the latest answer.";

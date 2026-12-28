@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase-client";
+import { CriterionScoreEditor } from "@/components/teacher/CriterionScoreEditor";
+import type { CriterionScores } from "@/lib/criteria";
 
 type ReviewStatus = "unsubmitted" | "submitted" | "review" | "completed";
 type TaskReviewStatus = "submitted" | "reviewed" | "completed";
@@ -33,6 +35,7 @@ type TaskResult = {
     submitted_at: string | null;
     total_run_count: number | null;
     total_attempt_count: number | null;
+    teacher_criterion_scores?: Partial<CriterionScores>;
   } | null;
 };
 
@@ -169,6 +172,7 @@ export default function TeacherSubmissionReviewPage() {
   const [routeParams, setRouteParams] = useState<{ classId: string; family: SetFamily; batchId: string } | null>(null);
   const [target, setTarget] = useState<ReviewTarget | null>(null);
   const [loading, setLoading] = useState(true);
+  const [criterionScoringAvailable, setCriterionScoringAvailable] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<ReviewMode>("student");
@@ -231,6 +235,7 @@ export default function TeacherSubmissionReviewPage() {
         return;
       }
 
+      setCriterionScoringAvailable(json.criterion_scoring_available === true);
       setTarget({ classItem, setItem });
       setLoading(false);
     }
@@ -433,6 +438,36 @@ export default function TeacherSubmissionReviewPage() {
     const text = await response.text();
     const json = text ? safeJsonParse(text) : {};
     if (!response.ok) throw new Error(json.error ?? text ?? "Failed to save review.");
+  }
+
+  // Saved on its own: it does not change the overall score or the review status.
+  async function saveCriterionScores(submission: NonNullable<TaskResult["submission"]>, scores: CriterionScores) {
+    const token = await getToken();
+    if (!token) {
+      router.push("/auth/login");
+      throw new Error("Missing session.");
+    }
+    const response = await fetch("/api/teacher/submissions/criteria", {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ submission_id: submission.submission_id, submitted_at: submission.submitted_at, scores }),
+    });
+    const text = await response.text();
+    const json = text ? safeJsonParse(text) : {};
+    if (!response.ok) throw new Error(json.error ?? "Failed to save 2C3L scores.");
+
+    // Keep the loaded data in step, so reopening the popup shows the saved scores.
+    const withScores = (student: ReviewStudent): ReviewStudent => ({
+      ...student,
+      tasks: student.tasks.map((task) => task.submission?.submission_id === submission.submission_id
+        ? { ...task, submission: { ...task.submission, teacher_criterion_scores: scores } }
+        : task),
+    });
+    setTarget((current) => current && {
+      ...current,
+      setItem: { ...current.setItem, students: current.setItem.students.map(withScores) },
+    });
+    setStudentModal((current) => current && withScores(current));
   }
 
   function updateTaskScore(student: ReviewStudent, task: TaskResult, value: string) {
@@ -1104,6 +1139,8 @@ export default function TeacherSubmissionReviewPage() {
           approveStudentReview={approveStudentReview}
           saveDraftReview={saveDraftReview}
           getCurrentTotalScore={getCurrentTotalScore}
+          criterionScoringAvailable={criterionScoringAvailable}
+          saveCriterionScores={saveCriterionScores}
         />
       )}
 
@@ -1144,6 +1181,8 @@ function StudentReviewModal({
   approveStudentReview,
   saveDraftReview,
   getCurrentTotalScore,
+  criterionScoringAvailable,
+  saveCriterionScores,
 }: {
   student: ReviewStudent;
   onClose: () => void;
@@ -1162,6 +1201,8 @@ function StudentReviewModal({
   approveStudentReview: (student: ReviewStudent) => void;
   saveDraftReview: (student: ReviewStudent) => void;
   getCurrentTotalScore: (student: ReviewStudent) => number;
+  criterionScoringAvailable: boolean;
+  saveCriterionScores: (submission: NonNullable<TaskResult["submission"]>, scores: CriterionScores) => Promise<void>;
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4 py-6">
@@ -1200,7 +1241,8 @@ function StudentReviewModal({
                 const taskSubmitted = isTaskEffectivelySubmitted(student, task);
                 const score = getTaskScore(student, task);
                 return (
-                  <tr key={task.task_id} className="border-b border-[#FED7AA]/70 last:border-0">
+                  <Fragment key={task.task_id}>
+                  <tr className={task.submission ? "" : "border-b border-[#FED7AA]/70 last:border-0"}>
                     <td className="py-3 pr-3 align-top">
                       <div className="flex items-center gap-2">
                         <span className={`inline-flex h-8 w-8 items-center justify-center rounded-full border ${taskSubmitted ? getTaskReviewStatusClass(taskStatus) : "border-[#FED7AA] bg-[#FFF7ED] text-[#94A3B8]"}`} title={taskSubmitted ? getTaskReviewStatusLabel(taskStatus) : "UnSubmitted"}>
@@ -1256,6 +1298,21 @@ function StudentReviewModal({
                       ) : null}
                     </td>
                   </tr>
+                  {task.submission && (
+                    <tr className="border-b border-[#FED7AA]/70 last:border-0">
+                      <td colSpan={8} className="pb-3">
+                        {criterionScoringAvailable ? (
+                          <CriterionScoreEditor
+                            initialScores={task.submission.teacher_criterion_scores ?? {}}
+                            onSave={(scores) => saveCriterionScores(task.submission!, scores)}
+                          />
+                        ) : (
+                          <p className="text-xs text-[#94A3B8]">2C3L scoring is not available yet (migration 031 not applied).</p>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -1903,7 +1960,7 @@ async function getToken() {
   return data.session?.access_token ?? null;
 }
 
-function safeJsonParse(text: string): { error?: string; classes?: ClassGroup[] } {
+function safeJsonParse(text: string): { error?: string; classes?: ClassGroup[]; criterion_scoring_available?: boolean } {
   try {
     return JSON.parse(text);
   } catch {
