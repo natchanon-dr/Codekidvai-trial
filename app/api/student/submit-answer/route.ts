@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
 
     const { data: existingSubmission } = await userClient
       .from("trn_submissions")
-      .select("submission_id, review_status")
+      .select("submission_id")
       .eq("profile_id", profile.profile_id)
       .eq("batch_id", batchId)
       .eq("task_id", taskId)
@@ -120,12 +120,6 @@ export async function POST(request: NextRequest) {
         )
       : null;
 
-    const reviewStatus =
-      existingSubmission?.review_status === "reviewed" ||
-      existingSubmission?.review_status === "completed"
-        ? existingSubmission.review_status
-        : "submitted";
-
     // Determine rubric version for traceability
     const rubric = task.scoring_rubric_json as ScoringRubric | null;
     const rubricAppliedVersion =
@@ -145,8 +139,10 @@ export async function POST(request: NextRequest) {
           auto_score: result.score,
           final_score: result.score,
           is_passed: result.is_correct,
-          review_status: reviewStatus,
-          // Teacher review fields intentionally omitted so resubmits keep the existing review
+          // A new answer always needs a new review: keeping "completed" would mark
+          // an answer the teacher never saw as teacher-reviewed. The previous
+          // review_score / teacher_feedback are left in place for reference.
+          review_status: "submitted",
           submitted_at: now,
           total_run_count: totalRunCount,
           total_attempt_count: totalAttemptCount,

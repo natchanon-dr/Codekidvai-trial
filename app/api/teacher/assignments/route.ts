@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { getBatchFamily, isAssignmentBatch } from "@/lib/batch-family";
+import { fetchAllByIds } from "@/lib/supabase-paging";
+import { TASK_OWNER_KEY } from "@/lib/teacher-access";
 
 type BatchRow = {
   batch_id: string;
@@ -54,21 +57,6 @@ type CreateAssignmentBody = {
   max_score?: number;
 };
 
-function isAssignmentBatch(batch: BatchRow) {
-  return (
-    batch.set_type_id === 1 ||
-    batch.batch_type === "assignment_set" ||
-    batch.batch_code?.startsWith("SA") ||
-    batch.batch_code?.startsWith("A")
-  );
-}
-
-function getBatchFamily(batch: BatchRow): "assignment" | "lab" | "exam" {
-  if (batch.set_type_id === 2 || batch.batch_type === "exam_set" || batch.batch_code?.startsWith("SX") || batch.batch_code?.startsWith("SE") || batch.batch_code?.startsWith("X") || batch.batch_code?.startsWith("E")) return "exam";
-  if (batch.batch_type === "lab_set" || batch.batch_code?.startsWith("SL") || batch.batch_code?.startsWith("L")) return "lab";
-  return "assignment";
-}
-
 function getTaskPrefixes(family: string) {
   if (family === "lab") return ["LQT", "LQB", "LER", "LSP"];
   if (family === "exam") return ["XQT", "XQB", "XER", "XSP"];
@@ -87,20 +75,14 @@ async function getBatches() {
 }
 
 async function getSubmissions(taskIds: string[]): Promise<SubmissionRow[]> {
-  if (taskIds.length === 0) return [];
-
-  const withBatch = await supabaseAdmin
-    .from("trn_submissions")
-    .select("submission_id, profile_id, task_id, batch_id, submitted_at")
-    .in("task_id", taskIds);
-  if (!withBatch.error) return (withBatch.data ?? []) as SubmissionRow[];
-
-  const withoutBatch = await supabaseAdmin
-    .from("trn_submissions")
-    .select("submission_id, profile_id, task_id, submitted_at")
-    .in("task_id", taskIds);
-  if (withoutBatch.error) throw withoutBatch.error;
-  return (withoutBatch.data ?? []) as SubmissionRow[];
+  return fetchAllByIds<SubmissionRow>(taskIds, (ids, from, to) =>
+    supabaseAdmin
+      .from("trn_submissions")
+      .select("submission_id, profile_id, task_id, batch_id, submitted_at")
+      .in("task_id", ids)
+      .order("submission_id", { ascending: true })
+      .range(from, to),
+  );
 }
 
 export async function GET(request: NextRequest) {
@@ -116,15 +98,14 @@ export async function GET(request: NextRequest) {
       ? batches
       : batches.filter((batch) => batch.created_by === profile.profile_id);
     const batchIds = visibleBatches.map((batch) => batch.batch_id);
-    const { data: assignmentRows, error: assignmentError } = batchIds.length
-      ? await supabaseAdmin
-          .from("trn_task_assignments")
-          .select("assignment_id, batch_id, profile_id, task_id, status")
-          .in("batch_id", batchIds)
-      : { data: [], error: null };
-    if (assignmentError) throw assignmentError;
-
-    const assignments = (assignmentRows ?? []) as AssignmentRow[];
+    const assignments = await fetchAllByIds<AssignmentRow>(batchIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_task_assignments")
+        .select("assignment_id, batch_id, profile_id, task_id, status")
+        .in("batch_id", ids)
+        .order("assignment_id", { ascending: true })
+        .range(from, to),
+    );
     const taskIds = [...new Set(assignments.map((row) => row.task_id))];
     const ownerIds = [...new Set(visibleBatches.map((batch) => batch.created_by).filter(Boolean))];
 
@@ -188,7 +169,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    await requireTeacherOrAdmin(request);
+    const profile = await requireTeacherOrAdmin(request);
     const body = (await request.json()) as CreateAssignmentBody;
     const family = body.family ?? "assignment";
     const taskCode = String(body.task_code ?? "").trim();
@@ -213,6 +194,7 @@ export async function POST(request: NextRequest) {
         max_score: Number(body.max_score ?? (family === "lab" ? 0 : 10)),
         task_status: "published",
         is_active: true,
+        metadata_json: { [TASK_OWNER_KEY]: profile.profile_id },
       })
       .select("task_id, task_code, task_title, task_type")
       .single();

@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { getBatchFamily, isAssignmentBatch } from "@/lib/batch-family";
+import { fetchAllByIds } from "@/lib/supabase-paging";
+import { getTaskAccess } from "@/lib/teacher-access";
 
 type BatchRow = {
   batch_id: string;
@@ -44,21 +47,6 @@ type SubmissionRow = {
   created_at: string | null;
 };
 
-function isAssignmentBatch(batch: BatchRow) {
-  return (
-    batch.set_type_id === 1 ||
-    batch.batch_type === "assignment_set" ||
-    batch.batch_code?.startsWith("SA") ||
-    batch.batch_code?.startsWith("A")
-  );
-}
-
-function getBatchFamily(batch: BatchRow): "assignment" | "lab" | "exam" {
-  if (batch.set_type_id === 2 || batch.batch_type === "exam_set" || batch.batch_code?.startsWith("SX") || batch.batch_code?.startsWith("SE") || batch.batch_code?.startsWith("X") || batch.batch_code?.startsWith("E")) return "exam";
-  if (batch.batch_type === "lab_set" || batch.batch_code?.startsWith("SL") || batch.batch_code?.startsWith("L")) return "lab";
-  return "assignment";
-}
-
 function getTaskPrefixes(family: string) {
   if (family === "lab") return ["LQT", "LQB", "LER", "LSP"];
   if (family === "exam") return ["XQT", "XQB", "XER", "XSP"];
@@ -79,22 +67,15 @@ async function getBatches() {
 }
 
 async function getSubmissions(assignmentId: string, profileIds: string[]): Promise<SubmissionRow[]> {
-  if (profileIds.length === 0) return [];
-
-  const withBatch = await supabaseAdmin
-    .from("trn_submissions")
-    .select("submission_id, profile_id, task_id, batch_id, final_answer_text, final_score, is_passed, submitted_at, created_at")
-    .eq("task_id", assignmentId)
-    .in("profile_id", profileIds);
-  if (!withBatch.error) return (withBatch.data ?? []) as SubmissionRow[];
-
-  const withoutBatch = await supabaseAdmin
-    .from("trn_submissions")
-    .select("submission_id, profile_id, task_id, final_answer_text, final_score, is_passed, submitted_at, created_at")
-    .eq("task_id", assignmentId)
-    .in("profile_id", profileIds);
-  if (withoutBatch.error) throw withoutBatch.error;
-  return (withoutBatch.data ?? []) as SubmissionRow[];
+  return fetchAllByIds<SubmissionRow>(profileIds, (ids, from, to) =>
+    supabaseAdmin
+      .from("trn_submissions")
+      .select("submission_id, profile_id, task_id, batch_id, final_answer_text, final_score, is_passed, submitted_at, created_at")
+      .eq("task_id", assignmentId)
+      .in("profile_id", ids)
+      .order("submission_id", { ascending: true })
+      .range(from, to),
+  );
 }
 
 export async function GET(
@@ -114,35 +95,37 @@ export async function GET(
       : batches.filter((batch) => batch.created_by === profile.profile_id);
     const batchIds = visibleBatches.map((batch) => batch.batch_id);
 
-    const { data: task, error: taskError } = await supabaseAdmin
+    const { data: taskRow, error: taskError } = await supabaseAdmin
       .from("mst_tasks")
-      .select("task_id, task_code, task_title, task_description, task_type, difficulty_level, learning_objective, problem_statement, expected_answer, expected_output_json, expected_concept, max_score, estimated_time_seconds, task_status, is_active, created_at, scoring_rubric_json")
+      .select("task_id, task_code, task_title, task_description, task_type, difficulty_level, learning_objective, problem_statement, expected_answer, expected_output_json, expected_concept, max_score, estimated_time_seconds, task_status, is_active, created_at, scoring_rubric_json, metadata_json")
       .eq("task_id", assignmentId)
       .maybeSingle();
     if (taskError) throw taskError;
-    if (!task) {
+    if (!taskRow) {
       return NextResponse.json({ error: "Assignment not found." }, { status: 404 });
     }
+    // metadata_json is only needed for the access check, not in the response.
+    const { metadata_json, ...task } = taskRow;
     const allowedPrefixes = getTaskPrefixes(family);
     const isFamilyTask = allowedPrefixes.some((prefix) => task.task_code?.startsWith(prefix));
     if (!isFamilyTask) {
       return NextResponse.json({ error: "Assignment not found." }, { status: 404 });
     }
-
-    const { data: assignmentRows, error: assignmentError } = batchIds.length
-      ? await supabaseAdmin
-          .from("trn_task_assignments")
-          .select("assignment_id, batch_id, profile_id, task_id, status, assigned_order, assigned_at, completed_at")
-          .eq("task_id", assignmentId)
-          .in("batch_id", batchIds)
-          .order("assigned_order", { ascending: true })
-      : { data: [], error: null };
-    if (assignmentError) throw assignmentError;
-
-    const assignments = (assignmentRows ?? []) as AssignmentRow[];
-    if (assignments.length === 0 && family === "assignment") {
+    const access = await getTaskAccess({ task_id: task.task_id, metadata_json }, profile.profile_id, profile.role);
+    if (!access.canView) {
       return NextResponse.json({ error: "You are not allowed to view this assignment." }, { status: 403 });
     }
+
+    const assignments = await fetchAllByIds<AssignmentRow>(batchIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_task_assignments")
+        .select("assignment_id, batch_id, profile_id, task_id, status, assigned_order, assigned_at, completed_at")
+        .eq("task_id", assignmentId)
+        .in("batch_id", ids)
+        .order("assigned_order", { ascending: true })
+        .order("assignment_id", { ascending: true })
+        .range(from, to),
+    );
 
     const profileIds = [...new Set(assignments.map((row) => row.profile_id))];
     const ownerIds = [...new Set(visibleBatches.map((batch) => batch.created_by).filter(Boolean))];
@@ -178,6 +161,7 @@ export async function GET(
     return NextResponse.json({
       assignment: {
         ...task,
+        can_edit: access.canEdit,
         owner: firstBatch?.created_by ? ownerMap.get(firstBatch.created_by) ?? null : null,
         assigned_students_count: profileIds.length,
         submissions_count: submissions.length,
@@ -215,20 +199,11 @@ export async function PATCH(
     const { assignmentId } = await params;
     const profile = await requireTeacherOrAdmin(request);
     const family = request.nextUrl.searchParams.get("family") ?? "assignment";
-    const batches = (await getBatches()).filter((batch) => {
-      if (family === "lab" || family === "exam") return getBatchFamily(batch) === family;
-      return isAssignmentBatch(batch);
-    });
-    const visibleBatches = profile.role === "admin"
-      ? batches
-      : batches.filter((batch) => batch.created_by === profile.profile_id);
-    const batchIds = visibleBatches.map((batch) => batch.batch_id);
-
     const body = (await request.json()) as UpdateAssignmentBody;
 
     const { data: task, error: taskLoadError } = await supabaseAdmin
       .from("mst_tasks")
-      .select("task_id, task_code")
+      .select("task_id, task_code, metadata_json")
       .eq("task_id", assignmentId)
       .maybeSingle();
     if (taskLoadError) throw taskLoadError;
@@ -241,17 +216,12 @@ export async function PATCH(
       return NextResponse.json({ error: "Assignment not found." }, { status: 404 });
     }
 
-    const { data: assignmentRows, error: assignmentError } = batchIds.length
-      ? await supabaseAdmin
-          .from("trn_task_assignments")
-          .select("assignment_id")
-          .eq("task_id", assignmentId)
-          .in("batch_id", batchIds)
-          .limit(1)
-      : { data: [], error: null };
-    if (assignmentError) throw assignmentError;
-    if (!assignmentRows?.length && family === "assignment") {
-      return NextResponse.json({ error: "You are not allowed to update this assignment." }, { status: 403 });
+    const access = await getTaskAccess(task, profile.profile_id, profile.role);
+    if (!access.canEdit) {
+      return NextResponse.json(
+        { error: "Only the teacher who created this task can change it." },
+        { status: 403 },
+      );
     }
 
     const updates: Record<string, string | number | boolean | Record<string, unknown> | null> = {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { fetchAllByIds } from "@/lib/supabase-paging";
 import { convertRowsToCsv } from "@/lib/csv-utils";
 import type { RubricScoreRow } from "@/types/dataset";
 
@@ -90,15 +91,16 @@ export async function GET(request: NextRequest) {
     }
 
     // Fetch assignments for this batch + these students
-    const { data: assignmentRows, error: assignmentError } = await supabaseAdmin
-      .from("trn_task_assignments")
-      .select("profile_id, task_id, assigned_order, status")
-      .eq("batch_id", batchId)
-      .in("profile_id", profileIds)
-      .order("assigned_order", { ascending: true });
-    if (assignmentError) throw assignmentError;
-
-    const assignments = assignmentRows ?? [];
+    const assignments = await fetchAllByIds<{ profile_id: string; task_id: string; assigned_order: number; status: string | null }>(profileIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_task_assignments")
+        .select("profile_id, task_id, assigned_order, status")
+        .eq("batch_id", batchId)
+        .in("profile_id", ids)
+        .order("assigned_order", { ascending: true })
+        .order("assignment_id", { ascending: true })
+        .range(from, to),
+    );
     const taskIds = [...new Set(assignments.map((a) => a.task_id).filter(Boolean))];
     if (taskIds.length === 0) {
       const csv = convertRowsToCsv([]);
@@ -183,15 +185,18 @@ export async function GET(request: NextRequest) {
 
     // Student mode: fetch rubric scores for all submissions
     const submissionIds = (submissionRows ?? []).map((s) => s.submission_id).filter(Boolean);
-    const { data: rubricRows } = submissionIds.length
-      ? await supabaseAdmin
-          .from("trn_submission_rubric_scores")
-          .select("submission_id, criterion_key, criterion_label, criterion_score, max_criterion_score")
-          .in("submission_id", submissionIds)
-      : { data: [] };
+    const rubricRows = await fetchAllByIds<RubricScoreRow>(submissionIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_submission_rubric_scores")
+        .select("submission_id, criterion_key, criterion_label, criterion_score, max_criterion_score")
+        .in("submission_id", ids)
+        .order("submission_id", { ascending: true })
+        .order("criterion_key", { ascending: true })
+        .range(from, to),
+    );
 
     const rubricBySubmission = new Map<string, RubricScoreRow[]>();
-    for (const row of (rubricRows ?? []) as RubricScoreRow[]) {
+    for (const row of rubricRows) {
       const existing = rubricBySubmission.get(row.submission_id) ?? [];
       existing.push(row);
       rubricBySubmission.set(row.submission_id, existing);
@@ -201,8 +206,8 @@ export async function GET(request: NextRequest) {
     // additional keys found in actual rubric data (for non-2C3L rubrics).
     const extraKeys = [
       ...new Set(
-        (rubricRows ?? [])
-          .map((r) => (r as RubricScoreRow).criterion_key)
+        rubricRows
+          .map((r) => r.criterion_key)
           .filter((k) => !(STABLE_2C3L_KEYS as readonly string[]).includes(k)),
       ),
     ].sort();

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { fetchAllByIds } from "@/lib/supabase-paging";
 
 const STABLE_2C3L_KEYS = [
   "c1_correctness_result",
@@ -9,6 +10,26 @@ const STABLE_2C3L_KEYS = [
   "l2_learning_process",
   "l3_difficulty_complexity",
 ] as const;
+
+type AnalyticsSubmission = {
+  submission_id: string;
+  profile_id: string;
+  task_id: string;
+  auto_score: number | null;
+  review_score: number | null;
+  final_score: number | null;
+  is_passed: boolean | null;
+  total_run_count: number | null;
+  total_attempt_count: number | null;
+  time_to_first_correct_sec: number | null;
+};
+
+type AnalyticsRubricRow = {
+  submission_id: string;
+  criterion_key: string;
+  criterion_score: number;
+  max_criterion_score: number;
+};
 
 type CriterionAvg = {
   avg_score: number | null;
@@ -119,15 +140,16 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ tasks: [], batch_summary: emptyBatchSummary() });
     }
 
-    const { data: assignmentRows, error: assignmentError } = await supabaseAdmin
-      .from("trn_task_assignments")
-      .select("profile_id, task_id, assigned_order")
-      .eq("batch_id", batchId)
-      .in("profile_id", profileIds)
-      .order("assigned_order", { ascending: true });
-    if (assignmentError) throw assignmentError;
-
-    const assignments = assignmentRows ?? [];
+    const assignments = await fetchAllByIds<{ profile_id: string; task_id: string; assigned_order: number }>(profileIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_task_assignments")
+        .select("profile_id, task_id, assigned_order")
+        .eq("batch_id", batchId)
+        .in("profile_id", ids)
+        .order("assigned_order", { ascending: true })
+        .order("assignment_id", { ascending: true })
+        .range(from, to),
+    );
     const taskIds = [...new Set(assignments.map((a) => a.task_id).filter(Boolean))];
 
     if (taskIds.length === 0) {
@@ -136,40 +158,38 @@ export async function GET(request: NextRequest) {
 
     const [
       { data: taskRows, error: taskError },
-      { data: submissionRows, error: submissionError },
+      submissions,
     ] = await Promise.all([
       supabaseAdmin
         .from("mst_tasks")
         .select("task_id, task_code, task_title, task_type, difficulty_level, max_score")
         .in("task_id", taskIds),
-      supabaseAdmin
-        .from("trn_submissions")
-        .select(
-          "submission_id, profile_id, task_id, auto_score, review_score, final_score, is_passed, total_run_count, total_attempt_count, time_to_first_correct_sec",
-        )
-        .eq("batch_id", batchId)
-        .in("profile_id", profileIds)
-        .in("task_id", taskIds),
+      fetchAllByIds<AnalyticsSubmission>(profileIds, (ids, from, to) =>
+        supabaseAdmin
+          .from("trn_submissions")
+          .select(
+            "submission_id, profile_id, task_id, auto_score, review_score, final_score, is_passed, total_run_count, total_attempt_count, time_to_first_correct_sec",
+          )
+          .eq("batch_id", batchId)
+          .in("profile_id", ids)
+          .in("task_id", taskIds)
+          .order("submission_id", { ascending: true })
+          .range(from, to),
+      ),
     ]);
     if (taskError) throw taskError;
-    if (submissionError) throw submissionError;
 
-    const submissions = submissionRows ?? [];
     const submissionIds = submissions.map((s) => s.submission_id).filter(Boolean);
 
-    const { data: rubricRows } = submissionIds.length
-      ? await supabaseAdmin
-          .from("trn_submission_rubric_scores")
-          .select("submission_id, criterion_key, criterion_score, max_criterion_score")
-          .in("submission_id", submissionIds)
-      : { data: [] };
-
-    const rubricScores = (rubricRows ?? []) as {
-      submission_id: string;
-      criterion_key: string;
-      criterion_score: number;
-      max_criterion_score: number;
-    }[];
+    const rubricScores = await fetchAllByIds<AnalyticsRubricRow>(submissionIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_submission_rubric_scores")
+        .select("submission_id, criterion_key, criterion_score, max_criterion_score")
+        .in("submission_id", ids)
+        .order("submission_id", { ascending: true })
+        .order("criterion_key", { ascending: true })
+        .range(from, to),
+    );
 
     const taskMap = new Map((taskRows ?? []).map((t) => [t.task_id, t]));
     const submissionTaskMap = new Map(submissions.map((s) => [s.submission_id, s.task_id]));
