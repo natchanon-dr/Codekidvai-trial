@@ -10,6 +10,8 @@ import { runAnswerOnServer, submitAnswerOnServer } from "@/services/student-answ
 import { leaveSessionOnServer } from "@/services/student-session-api-service";
 import { getBlocksForStudentTask } from "@/services/student-block-service";
 import BlockSqlBuilder from "@/components/BlockSqlBuilder";
+import HintPanel from "@/components/HintPanel";
+import { buildHintOpenEvent } from "@/lib/hint-events";
 import { BATCH_POLICY_COLUMNS, resolveBatchPolicy, type BatchPolicyRow } from "@/lib/batch-policy";
 import type { LearningSession, Profile, StudentBlock, BlockEventType } from "@/types/dataset";
 
@@ -335,6 +337,19 @@ export default function StudentTaskPage() {
       .catch((e: unknown) => console.warn("[block-event] failed to record event:", e));
   }, []);
 
+  // Each hint reveal is logged as hint_open (help-seeking evidence). Logged
+  // only while a session is open: a completed task viewed read-only has no
+  // learning session. Fire-and-forget so a logging failure never blocks hints.
+  const handleHintReveal = useCallback((hintNumber: number, hintTotal: number) => {
+    const s = sessionRef.current; const t = taskRef.current; const p = profileRef.current;
+    if (!s || !t || !p || leftRef.current) return;
+    logLearningEvent({
+      session_id: s.session_id, profile_id: p.profile_id, task_id: t.task_id,
+      ...buildHintOpenEvent(hintNumber, hintTotal),
+      duration_from_start: calculateDurationFromStart(s.started_at),
+    }).catch((e: unknown) => console.warn("[hint_open] failed to record event:", e));
+  }, []);
+
   async function handleRun() {
     if (!task || !session || !profileRef.current) return;
     setRunning(true);
@@ -583,21 +598,9 @@ export default function StudentTaskPage() {
             </div>
           ) : null}
 
-          {/* Hints — Assignment Set only */}
+          {/* Hints — Assignment Set only, revealed one at a time */}
           {canShowHints && extra?.hint_json && (
-            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 shadow-sm">
-              <p className="text-xs font-bold text-amber-700 uppercase tracking-wide mb-2">Hints</p>
-              <ul className="space-y-2">
-                {extra.hint_json.hints.map((hint, i) => (
-                  <li key={i} className="flex items-start gap-2 text-sm text-amber-800 leading-relaxed">
-                    <span className="mt-0.5 flex-shrink-0 w-4 h-4 rounded-full bg-amber-200 text-amber-700 text-[10px] font-bold flex items-center justify-center">
-                      {i + 1}
-                    </span>
-                    {hint}
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <HintPanel hints={extra.hint_json.hints} onReveal={handleHintReveal} />
           )}
         </div>
 
