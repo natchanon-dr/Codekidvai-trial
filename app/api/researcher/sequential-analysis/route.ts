@@ -3,6 +3,7 @@ import path from "node:path";
 import { parquetReadObjects } from "hyparquet";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
+import { fetchBatchSessionStats, statsForBatch } from "@/lib/analysis/batch-session-stats";
 import summary from "@/lib/research-artifacts/phase4/phase4_ui_summary_v1.json";
 import sequenceManifest from "@/lib/research-artifacts/phase4/sequence_manifest_v1.json";
 import vocabulary from "@/lib/research-artifacts/phase4/vocabulary_v1.json";
@@ -407,23 +408,9 @@ async function handleListMode(): Promise<NextResponse> {
   // Session / learner counts are scoped to each dataset's own batch
   // (mst_datasets.task_set_id) — the same rule the worker's Sequential
   // executor uses — not to every batch in the dataset's class.
-  const sessionCountByBatch: Record<string, number> = {};
-  const learnerSetByBatch: Record<string, Set<string>> = {};
-  const allBatchIds = [
-    ...new Set(dsRows.map((d) => d.task_set_id as string | null).filter((id): id is string => !!id)),
-  ];
-  if (allBatchIds.length > 0) {
-    const { data: sessions } = await supabaseAdmin
-      .from("trn_learning_sessions")
-      .select("batch_id, session_id, profile_id")
-      .in("batch_id", allBatchIds);
-    for (const s of sessions ?? []) {
-      const bid = s.batch_id as string;
-      sessionCountByBatch[bid] = (sessionCountByBatch[bid] ?? 0) + 1;
-      if (!learnerSetByBatch[bid]) learnerSetByBatch[bid] = new Set();
-      learnerSetByBatch[bid].add(s.profile_id as string);
-    }
-  }
+  const batchStats = await fetchBatchSessionStats(
+    dsRows.map((d) => d.task_set_id as string | null).filter((id): id is string => !!id),
+  );
 
   const runsByDataset: Record<string, SequentialRunRecord[]> = {};
   for (const run of runs ?? []) {
@@ -471,12 +458,7 @@ async function handleListMode(): Promise<NextResponse> {
   }
 
   const datasetRecords: SequentialDatasetRecord[] = dsRows.map((d) => {
-    const batchIds = d.task_set_id ? [d.task_set_id as string] : [];
-    const sessionCount = batchIds.reduce((sum, bid) => sum + (sessionCountByBatch[bid] ?? 0), 0);
-    const learnerSet = batchIds.reduce((acc, bid) => {
-      learnerSetByBatch[bid]?.forEach((id) => acc.add(id));
-      return acc;
-    }, new Set<string>());
+    const stats = statsForBatch(batchStats, d.task_set_id as string | null);
     const dsRuns = runsByDataset[d.id as string] ?? [];
     return {
       id: d.id as string,
@@ -488,8 +470,8 @@ async function handleListMode(): Promise<NextResponse> {
       class_name: d.class_id ? (classNameMap[d.class_id as string] ?? null) : null,
       active: (d.active as boolean) ?? false,
       created_at: d.created_at as string,
-      session_count: sessionCount,
-      learner_count: learnerSet.size,
+      session_count: stats.session_count,
+      learner_count: stats.learner_count,
       usage_status: dsRuns.some((r) => r.status === "completed") ? "used" : "not_used",
       runs: dsRuns,
     };
