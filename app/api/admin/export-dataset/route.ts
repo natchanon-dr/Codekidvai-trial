@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { RESEARCH_EXCLUDED_ACCOUNTS, withoutExcludedAccounts } from "@/lib/research-exclusions";
 import { fetchAllPages } from "@/lib/supabase-paging";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 import { convertRowsToCsv } from "@/lib/csv-utils";
@@ -28,12 +29,12 @@ async function fetchAllRows(
   batchCodes: string | null,
 ): Promise<Record<string, unknown>[]> {
   const codes = batchCodes ? batchCodes.split(",").map((s) => s.trim()).filter(Boolean) : null;
-  return fetchAllPages<Record<string, unknown>>((from, to) => {
+  return withoutExcludedAccounts(await fetchAllPages<Record<string, unknown>>((from, to) => {
     let query = supabaseAdmin.from(view).select("*").order(orderBy, { ascending: true }).range(from, to);
     if (codes) query = query.in("batch_code", codes);
     else if (batchCode) query = query.eq("batch_code", batchCode);
     return query;
-  });
+  }));
 }
 
 // Event-level columns that are summarised (not copied) into a sequence row.
@@ -193,14 +194,14 @@ async function exportOutcome(
   if (batchIds.length > 0) subQ = subQ.in("batch_id", batchIds);
   const { data: subs, error: subErr } = await subQ;
   if (subErr) throw new Error(subErr.message);
-  const submissions = (subs ?? []) as {
+  const submissions = withoutExcludedAccounts((subs ?? []) as {
     submission_id: string;
     profile_id: string;
     task_id: string;
     batch_id: string;
     submitted_at: string | null;
     review_status: string | null;
-  }[];
+  }[]);
   if (submissions.length === 0) return [];
 
   // 3. Resolve profile_id → participant_code
@@ -334,7 +335,10 @@ export async function GET(request: NextRequest) {
       export_name:  `dataset_${type}`,
       export_type:  type,
       exported_by:  profile.profile_id,
-      filter_json:  { type, batch_code: batchCode, source_view: sourceLabel },
+      filter_json:  {
+        type, batch_code: batchCode, source_view: sourceLabel,
+        excluded_participants: RESEARCH_EXCLUDED_ACCOUNTS.map((account) => account.participant_code),
+      },
       row_count:    rows.length,
     });
 

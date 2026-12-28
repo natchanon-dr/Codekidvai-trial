@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withoutExcludedAccounts } from "@/lib/research-exclusions";
 import { fetchAllPages } from "@/lib/supabase-paging";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 import { computeBehavioralResult, type BehavioralResult } from "@/lib/analysis/behavioral";
@@ -28,7 +29,7 @@ type SessionRow = { session_id: string; profile_id: string; duration_seconds: nu
 type AttemptRow = { attempt_id: string; session_id: string; is_correct: boolean; attempt_type: string | null; error_type: string | null };
 
 async function fetchSessions(batchId: string): Promise<SessionRow[]> {
-  return fetchAllPages<SessionRow>((from, to) =>
+  return withoutExcludedAccounts(await fetchAllPages<SessionRow>((from, to) =>
     supabaseAdmin
       .from("trn_learning_sessions")
       .select("session_id, profile_id, duration_seconds, status")
@@ -36,7 +37,7 @@ async function fetchSessions(batchId: string): Promise<SessionRow[]> {
       .not("profile_id", "is", null)
       .order("session_id", { ascending: true })
       .range(from, to),
-  );
+  ));
 }
 
 async function fetchAttempts(sessionIds: string[]): Promise<AttemptRow[]> {

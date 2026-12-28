@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withoutExcludedAccounts } from "@/lib/research-exclusions";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 
 export async function GET(request: NextRequest) {
@@ -28,7 +29,7 @@ export async function GET(request: NextRequest) {
 
     let query = supabaseAdmin
       .from("vw_dataset_session_level")
-      .select("batch_code, batch_name, batch_type, batch_status, task_type");
+      .select("participant_code, batch_code, batch_name, batch_type, batch_status, task_type");
 
     if (fromDate) query = query.gte("started_at", fromDate);
     if (toDate) query = query.lte("started_at", toDate + "T23:59:59.999Z");
@@ -38,10 +39,11 @@ export async function GET(request: NextRequest) {
 
     const { data, error } = await query;
     if (error) throw new Error(error.message);
+    const rows = withoutExcludedAccounts(data ?? []);
 
     // Deduplicate by batch_code, collecting all task_types per batch
     const batchMap = new Map<string, { batch_code: string; batch_name: string; batch_type: string; batch_status: string; task_types: Set<string> }>();
-    for (const row of data ?? []) {
+    for (const row of rows) {
       const key = row.batch_code as string;
       if (!batchMap.has(key)) {
         batchMap.set(key, {
@@ -58,8 +60,8 @@ export async function GET(request: NextRequest) {
     const batches = [...batchMap.values()].map((b) => ({ ...b, task_types: [...b.task_types].sort() }));
 
     // Collect distinct filter options from raw data
-    const batchTypes = [...new Set((data ?? []).map((r) => r.batch_type as string))].filter(Boolean).sort();
-    const taskTypes = [...new Set((data ?? []).map((r) => r.task_type as string))].filter(Boolean).sort();
+    const batchTypes = [...new Set(rows.map((r) => r.batch_type as string))].filter(Boolean).sort();
+    const taskTypes = [...new Set(rows.map((r) => r.task_type as string))].filter(Boolean).sort();
 
     return NextResponse.json({ batches, batchTypes, taskTypes });
   } catch (error) {

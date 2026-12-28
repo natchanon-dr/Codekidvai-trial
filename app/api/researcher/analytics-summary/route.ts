@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withoutExcludedAccounts } from "@/lib/research-exclusions";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 import artifact from "@/lib/research-artifacts/phase4/phase4_ui_summary_v1.json";
 
@@ -57,7 +58,7 @@ async function queryLiveStats(
   const { data, error } = await query;
   if (error) throw new Error(error.message);
 
-  const rows = data ?? [];
+  const rows = withoutExcludedAccounts(data ?? []);
   const learners = new Set(rows.map((r) => r.participant_code as string));
   const sessions = new Set(rows.map((r) => r.session_id as string));
 

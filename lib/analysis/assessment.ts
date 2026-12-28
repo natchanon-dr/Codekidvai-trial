@@ -8,6 +8,7 @@
 // that worker retries produce at most one row per (run_id, analysis_type).
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withoutExcludedAccounts } from "@/lib/research-exclusions";
 import { DatasetNotFoundError, InsufficientDataError } from "./types";
 import type { StepContext } from "./types";
 
@@ -136,7 +137,7 @@ export async function fetchSessions(taskSetId: string): Promise<SessionRow[]> {
     .eq("batch_id", taskSetId)
     .not("profile_id", "is", null);
   if (error) throw new Error(`Session fetch failed: ${error.message}`);
-  return (data ?? []) as SessionRow[];
+  return withoutExcludedAccounts((data ?? []) as SessionRow[]);
 }
 
 export async function fetchSubmissions(sessionIds: string[]): Promise<SubmissionRow[]> {

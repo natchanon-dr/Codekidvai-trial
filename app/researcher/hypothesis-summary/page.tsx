@@ -221,7 +221,7 @@ export default function HypothesisSummaryPage() {
       </header>
 
       <main className="max-w-4xl mx-auto px-4 py-8 space-y-8">
-        <ResearcherBreadcrumb current="Hypothesis Summary" />
+        <ResearcherBreadcrumb current="Hypothesis Summary" showExclusions />
 
         {/* Title */}
         <div className="space-y-1">

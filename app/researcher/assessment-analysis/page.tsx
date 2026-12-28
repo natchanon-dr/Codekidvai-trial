@@ -187,7 +187,7 @@ export default function AssessmentAnalysisPage() {
       </header>
 
       <main className="max-w-5xl mx-auto px-4 py-8 space-y-6">
-        <ResearcherBreadcrumb current="Assessment Analysis" />
+        <ResearcherBreadcrumb current="Assessment Analysis" showExclusions />
 
         {/* Title */}
         <div className="flex flex-wrap items-start gap-3">

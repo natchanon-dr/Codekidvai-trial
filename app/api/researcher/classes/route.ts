@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withoutExcludedAccounts } from "@/lib/research-exclusions";
 
 export async function GET(req: NextRequest) {
   try {
@@ -8,7 +9,7 @@ export async function GET(req: NextRequest) {
 
     const { data, error } = await supabaseAdmin
       .from("tb_classes")
-      .select("class_id, class_code, class_name, class_level, academic_year, term, is_active, tb_class_students(count)")
+      .select("class_id, class_code, class_name, class_level, academic_year, term, is_active, tb_class_students(profile_id)")
       .eq("is_active", true)
       .order("academic_year", { ascending: false })
       .order("class_name", { ascending: true });
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest) {
       academic_year:  row.academic_year,
       term:           row.term,
       is_active:      row.is_active,
-      student_count:  (row.tb_class_students as unknown as { count: number }[])?.[0]?.count ?? 0,
+      student_count:  withoutExcludedAccounts((row.tb_class_students ?? []) as { profile_id: string }[]).length,
     }));
 
     return NextResponse.json({ classes });
