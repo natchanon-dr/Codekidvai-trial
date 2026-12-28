@@ -1,7 +1,8 @@
-# Target & Prediction-Unit Contract — Proposal (M5.32 P0 #4)
+# Target & Prediction-Unit Contract (M5.32 P0 #4)
 
-Status: **PROPOSED — awaiting researcher approval.** Nothing in this document
-is implemented. It changes no code, labels, splits or artifacts.
+Status: **D1–D7 APPROVED by the researcher on 2026-12-28 — not implemented yet.**
+The approved choices are in §4 and §6; §3 keeps the options that were considered.
+This document changes no code, labels, splits or artifacts.
 
 Governing references: Master Project Scope §13–15, §17–19, §49, §68;
 `notebooks/PHASE4_RESEARCH_CONTRACT_v1.md` (approved 2026-07-15);
@@ -22,7 +23,7 @@ must be decided explicitly, not mapped silently in code.
 | TAG (Final Result) | Correct / Incorrect (`trn_submissions.is_passed`) | submission (summarised per learner) | real recorded outcome | `app/api/researcher/final-result-analysis/route.ts` |
 | Phase 4 frozen LR / RF / TAG-LR / LSTM / GRU | `at_risk` (proxy: learner never had a correct attempt) | sequence | `proxy_behavioral`, `pilot_only` | `PHASE4_PROXY_LABEL_LIMITATIONS.md` §1 |
 | PR #19 LR / RF / LSTM / GRU (not merged) | Success / At-risk from submission pass rate | learner (n = 25) | derived from correctness | M5.32 audit §K |
-| Label export / Teacher Review | `at_risk = total_2c3l_score < 65` | learner × batch | 2C3L (teacher-reviewed when available) | `app/api/researcher/label-export/route.ts` |
+| Label export / Teacher Review | `at_risk = total_2c3l_score < 65` | learner × batch | 2C3L (teacher-reviewed when available) | `app/api/researcher/teacher-review/route.ts`, `app/api/admin/export-dataset/route.ts` (the researcher label-export route was removed in PR #23) |
 | SVM / XGBoost / BSSM | not defined | — | — | — |
 
 So there are four targets on three different units. The approved Phase 4 contract
@@ -37,7 +38,7 @@ first final submission on the last task), but no live model uses it.
 
 **2C3L weighting check:** the stored per-criterion maxima are 3 / 2 / 2 / 1.5 / 1.5.
 That equals the contract's weights (0.30 / 0.20 / 0.20 / 0.15 / 0.15), so
-`Σscore / Σmax` in label-export and Assessment matches the contract formula.
+`Σscore / Σmax` in the label routes and Assessment matches the contract formula.
 
 ## 2. Constraints any option must respect
 
@@ -63,7 +64,7 @@ That equals the contract's weights (0.30 / 0.20 / 0.20 / 0.15 / 0.15), so
 
 | Option | For | Against |
 |---|---|---|
-| **learner × batch (recommended)** | Already in the contract. Matches label-export. One label per learner per batch. | A learner in several batches gives correlated records, so the split must group by participant (D6). |
+| **learner × batch (recommended)** | Already in the contract. Matches the existing label routes. One label per learner per batch. | A learner in several batches gives correlated records, so the split must group by participant (D6). |
 | learner | Simplest. One record per participant. | n ≤ 60, very small. Hides differences between batches. |
 | learner × task | More records. | 2C3L labels are aggregated per learner × batch; per-task labels would need a new labelling rule. |
 | sequence / session (Phase 4 frozen) | Matches the frozen artifacts. | Several records per learner inflate n and leak learner identity. The label is not defined at this grain. |
@@ -87,7 +88,7 @@ a like-for-like accuracy race, and the thesis text should say so.
 
 ### D4 — When a label counts as validated
 
-- **Current behaviour:** label-export marks a learner × batch as `teacher_reviewed`
+- **Current behaviour:** `teacher-review/route.ts` marks a learner × batch as `teacher_reviewed`
   when *one* submission is reviewed.
 - **Recommended:** every submission in the learner × batch has `review_status = completed`,
   and all five criteria are present.
@@ -117,15 +118,20 @@ a like-for-like accuracy race, and the thesis text should say so.
   McNemar compares paired classification errors. Hypothesis H2 currently says
   McNemar, so the hypothesis text would change.
 
-### D7 — Experimental / control groups (open question)
+### D7 — Experimental / control groups
 
-- No group assignment is recorded in the schema yet, so the 30/30 requirement cannot be verified.
-- **Question for you:**
-  - Are models trained on both groups pooled, with the group used only for stratification?
-  - Or is the group itself an analysis factor?
-- Recording the assignment needs a schema change, which would be proposed separately.
+- **Correction (2026-12-28):** the first draft said the schema records no group
+  assignment. It does have columns for it: `trn_experiment_participants.participant_group`
+  and `.assigned_condition` (migration 002). They are almost unused, so the 30/30
+  split still cannot be verified from data.
+- `assigned_condition` is documented as task order (`text_first` / `block_first`,
+  `docs/data_dictionary.md`), so it should not also carry experimental / control.
+- **Approved:** pool both groups for training and use the group only to stratify folds.
+- **Proposed, not yet approved:** store the group in `participant_group` as
+  `experimental` / `control`. No new column is needed, but writing the values is a
+  data change that needs its own approval.
 
-## 4. Recommended contract (if approved as proposed)
+## 4. Approved contract
 
 ```
 target              = at_risk = 1 if validated total_2c3l_score < 65 else 0
@@ -134,28 +140,40 @@ observation_window  = first event .. cutoff_timestamp (first final submission on
 label_validated     = all submissions reviewed AND all five criteria present
 X                   = pre-cutoff features only; no 2C3L / rubric values
 ablation            = every model family also without correctness-derived features
-TAG                 = rule-mapped to at_risk (rule + threshold approved separately),
+TAG                 = TAG_at_risk = 1 if passed / graded tasks in the batch < 0.65 else 0,
                       and always reported as final-answer grading, not prediction
-split               = participant-grouped stratified 5-fold, repeated seeds
+split               = participant-grouped stratified 5-fold, repeated seeds,
+                      folds stratified by label and experimental / control group
+groups              = pooled for training; group is not a feature or a factor
 AUC comparison      = DeLong / paired bootstrap
 models              = LR, RF | LSTM, GRU | SVM, XGBoost | BSSM — all on this contract
 ```
 
+Notes:
+- The split replaces the Phase 4 contract §9 (single `GroupShuffleSplit` 80/20
+  hold-out) for new Phase 5 runs only. Frozen Phase 4 artifacts keep their split.
+- The 65% TAG threshold is a methodology choice and needs a justification in Chapter 3.
+- With at most 60 participants, stratifying by label and group together may leave
+  very small cells. Check the counts before fixing the folds.
+
 ## 5. What changes after approval (not done yet)
 
 1. Version this as `PHASE5_TARGET_CONTRACT_v1.md` (or v2 of the Phase 4 contract).
-2. Tighten the label-export gate (D4). Small code change plus tests.
+2. Tighten the review gate in `teacher-review/route.ts` (D4), and check `export-dataset/route.ts`. Small code change plus tests.
 3. Add a shared typed label/split contract in `lib/` that every model pipeline reads.
 4. Retrain LR / RF under the contract (Milestone 4), then define `X_semantic` (Milestone 6).
 5. Update hypothesis H2's test (McNemar → DeLong), with approval. Thesis text is not touched.
 6. Assessment Analysis: five-result comparison on this target (Milestone 13).
 
-## 6. Questions to answer
+## 6. Decision record (researcher, 2026-12-28)
 
-- [ ] D1: approve target A (2C3L < 65)?
-- [ ] D2: approve learner × batch?
-- [ ] D3: TAG via an explicit rule (which threshold?) or coverage-only?
-- [ ] D4: "all submissions reviewed" as the validated-label gate?
-- [ ] D5: keep correctness features in the primary run with a mandatory ablation?
-- [ ] D6: grouped 5-fold with repeated seeds, DeLong for AUC?
-- [ ] D7: how the experimental / control groups enter the analysis?
+- [x] D1: at-risk = validated 2C3L total < 65.
+- [x] D2: learner × batch.
+- [x] D3: TAG by explicit rule, at-risk when pass rate < 65% of graded tasks in the batch.
+- [x] D4: validated only when all submissions are reviewed and all five criteria are scored.
+- [x] D5: keep pre-cutoff correctness features, with a mandatory ablation without them.
+- [x] D6: participant-grouped stratified 5-fold with repeated seeds; DeLong for AUC.
+- [x] D7: pool both groups; use the group only for stratification.
+
+Still needs separate approval: changing H2's test (McNemar → DeLong), writing
+`participant_group` values, and each implementation step in §5.
