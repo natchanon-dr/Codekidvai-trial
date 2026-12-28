@@ -1,25 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { requireAdminOrResearcher } from "@/lib/api-auth";
+import { CRITERION_KEYS, hasAllCriteria, isLabelValidated } from "@/lib/label-validity";
 
 // ---------------------------------------------------------------------------
 // GET /api/researcher/teacher-review
 // Aggregates teacher-review label status per learner × batch.
 //
-// is_teacher_reviewed = at least one submission for that learner-batch
-//                       has review_status = 'completed'.
+// is_teacher_reviewed = every submission for that learner-batch has
+//                       review_status = 'completed' and all five criteria
+//                       scored (lib/label-validity.ts, target contract D4).
 // total_2c3l_score    = sum(criterion_score) / sum(max_criterion_score) × 100
 //                       across ALL submissions in the learner-batch.
 // at_risk             = total_2c3l_score < 65  (null when scores incomplete)
 // ---------------------------------------------------------------------------
-
-const CANONICAL_KEYS = [
-  "c1_correctness_result",
-  "c2_semantic_consistency",
-  "l1_logical_reasoning",
-  "l2_learning_process",
-  "l3_difficulty_complexity",
-] as const;
 
 const AT_RISK_THRESHOLD = 65;
 
@@ -66,7 +60,7 @@ export async function GET(req: NextRequest) {
     .from("trn_submission_rubric_scores")
     .select("submission_id, criterion_key, criterion_score, max_criterion_score")
     .in("submission_id", subIds)
-    .in("criterion_key", [...CANONICAL_KEYS]);
+    .in("criterion_key", [...CRITERION_KEYS]);
   if (rErr) return NextResponse.json({ error: rErr.message }, { status: 500 });
 
   // Group rubric scores by submission_id
@@ -139,10 +133,14 @@ export async function GET(req: NextRequest) {
     }
 
     const reviewed_count = g.subs.filter((s) => s.review_status === "completed").length;
-    const is_teacher_reviewed = reviewed_count > 0;
+    const is_teacher_reviewed = isLabelValidated(
+      g.subs.map((s) => ({
+        review_status: s.review_status,
+        scoredKeys: (rubricBySubId.get(s.submission_id) ?? []).map((r) => r.criterion_key),
+      })),
+    );
     const criteria_filled     = seenKeys.size;
-    const hasAllCriteria      = CANONICAL_KEYS.every((k) => seenKeys.has(k));
-    const total_2c3l_score    = hasAllCriteria && maxScore > 0
+    const total_2c3l_score    = hasAllCriteria(seenKeys) && maxScore > 0
       ? Math.round((totalScore / maxScore) * 10000) / 100
       : null;
     const at_risk: 0 | 1 | null = total_2c3l_score !== null
