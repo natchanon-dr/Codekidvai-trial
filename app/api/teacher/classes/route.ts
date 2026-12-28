@@ -27,20 +27,6 @@ type ClassStudentRow = {
   status: string | null;
 };
 
-type AssignmentRow = {
-  batch_id: string;
-  profile_id: string;
-};
-
-type BatchRow = {
-  batch_id: string;
-  batch_type: string | null;
-  batch_code: string | null;
-  batch_name: string | null;
-  status: string | null;
-  set_type_id?: number | null;
-};
-
 type ContentItem = {
   batch_id: string;
   batch_code: string | null;
@@ -197,13 +183,6 @@ async function getClassContent(classIds: string[]) {
 
 function compareContentItem(a: ContentItem, b: ContentItem) {
   return String(a.batch_code ?? a.batch_name ?? "").localeCompare(String(b.batch_code ?? b.batch_name ?? ""));
-}
-
-function getBatchFamily(batch: BatchRow | undefined): "assignment" | "lab" | "exam" {
-  if (!batch) return "assignment";
-  if (batch.set_type_id === 2 || batch.batch_type === "exam_set" || batch.batch_code?.startsWith("SX") || batch.batch_code?.startsWith("SE") || batch.batch_code?.startsWith("X") || batch.batch_code?.startsWith("E")) return "exam";
-  if (batch.batch_type === "lab_set" || batch.batch_code?.startsWith("SL") || batch.batch_code?.startsWith("L")) return "lab";
-  return "assignment";
 }
 
 function normalizeText(value: unknown) {

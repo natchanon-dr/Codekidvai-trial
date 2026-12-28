@@ -1,20 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { getBatchFamily, type BatchFamily } from "@/lib/batch-family";
+import { getSetTemplate, type SetTemplateRow } from "@/lib/set-assignments";
 
 type RouteContext = {
   params: Promise<{ classId: string }>;
 };
 
 type ClassStudentRow = { profile_id: string };
-type AssignmentRow = {
-  task_id: string;
-  assigned_order: number;
-  assigned_group: string | null;
-  is_required: boolean | null;
-  is_unlocked: boolean | null;
-};
-type BatchFamily = "assignment" | "lab" | "exam";
 type SetBody = { batch_id?: string; family?: BatchFamily };
 
 async function requireOwnedClass(classId: string, profileId: string, role: string) {
@@ -26,12 +20,6 @@ async function requireOwnedClass(classId: string, profileId: string, role: strin
 }
 
 type BatchMeta = { batch_id: string; batch_code: string | null; batch_type: string | null; set_type_id: number | null };
-
-function deriveBatchFamily(batch: BatchMeta): BatchFamily {
-  if (batch.set_type_id === 2 || batch.batch_type === "exam_set" || batch.batch_code?.startsWith("SX") || batch.batch_code?.startsWith("SE") || batch.batch_code?.startsWith("X") || batch.batch_code?.startsWith("E")) return "exam";
-  if (batch.batch_type === "lab_set" || batch.batch_code?.startsWith("SL") || (batch.batch_code?.startsWith("L") && !batch.batch_code?.startsWith("LA"))) return "lab";
-  return "assignment";
-}
 
 async function requireVisibleSet(batchId: string, profileId: string, role: string): Promise<BatchMeta> {
   let query = supabaseAdmin.from("mst_experiment_batches").select("batch_id, batch_code, batch_type, set_type_id").eq("batch_id", batchId);
@@ -48,21 +36,7 @@ async function getActiveClassStudents(classId: string): Promise<ClassStudentRow[
   return (data ?? []) as ClassStudentRow[];
 }
 
-async function getAssignmentTemplate(batchId: string): Promise<AssignmentRow[]> {
-  const { data, error } = await supabaseAdmin
-    .from("trn_task_assignments")
-    .select("task_id, assigned_order, assigned_group, is_required, is_unlocked")
-    .eq("batch_id", batchId)
-    .order("assigned_order", { ascending: true });
-  if (error) throw error;
-  const byTask = new Map<string, AssignmentRow>();
-  for (const row of (data ?? []) as AssignmentRow[]) {
-    if (!byTask.has(row.task_id)) byTask.set(row.task_id, row);
-  }
-  return [...byTask.values()].sort((a, b) => Number(a.assigned_order) - Number(b.assigned_order));
-}
-
-async function assignSetToStudents(classId: string, batchId: string, students: ClassStudentRow[], templateRows: AssignmentRow[]) {
+async function assignSetToStudents(classId: string, batchId: string, students: ClassStudentRow[], templateRows: SetTemplateRow[]) {
   if (students.length === 0 || templateRows.length === 0) return;
   const now = new Date().toISOString();
   const insertRows = students.flatMap(student => templateRows.map(t => ({
@@ -94,7 +68,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const batchMeta = await requireVisibleSet(batchId, profile.profile_id, profile.role);
 
     // Validate that submitted family matches the batch's actual type
-    const actualFamily = deriveBatchFamily(batchMeta);
+    const actualFamily = getBatchFamily(batchMeta);
     if (actualFamily !== family) {
       throw new Error(`Set family mismatch: this set is "${actualFamily}", not "${family}".`);
     }
@@ -108,7 +82,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     // 2. Assign to any students already in the class
     const [students, templateRows] = await Promise.all([
       getActiveClassStudents(classId),
-      getAssignmentTemplate(batchId),
+      getSetTemplate(batchId),
     ]);
     await assignSetToStudents(classId, batchId, students, templateRows);
 

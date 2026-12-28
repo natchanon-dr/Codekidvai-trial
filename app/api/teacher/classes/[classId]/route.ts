@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { getBatchFamily } from "@/lib/batch-family";
+import { fetchAllByIds } from "@/lib/supabase-paging";
 
 type RouteContext = {
   params: Promise<{ classId: string }>;
@@ -54,11 +56,6 @@ type SubmissionRow = {
   final_score: number | null;
 };
 
-type AssignmentRow = {
-  batch_id: string;
-  profile_id: string;
-};
-
 type BatchRow = {
   batch_id: string;
   batch_type: string | null;
@@ -80,13 +77,6 @@ type UpdateClassBody = {
 
 function normalizeText(value: unknown) {
   return String(value ?? "").trim();
-}
-
-function batchFamily(batch: BatchRow | undefined) {
-  if (!batch) return "assignment";
-  if (batch.set_type_id === 2 || batch.batch_type === "exam_set" || batch.batch_code?.startsWith("SX") || batch.batch_code?.startsWith("SE") || batch.batch_code?.startsWith("X") || batch.batch_code?.startsWith("E")) return "exam";
-  if (batch.batch_type === "lab_set" || batch.batch_code?.startsWith("SL") || batch.batch_code?.startsWith("L")) return "lab";
-  return "assignment";
 }
 
 async function getClassById(classId: string, profileId: string, role: string) {
@@ -215,24 +205,30 @@ async function getContentSets(classId: string) {
 }
 
 async function getScoreSummary(profileIds: string[]) {
-  const [sessionsResult, submissionsResult, batchesResult] = await Promise.all([
-    supabaseAdmin
-      .from("trn_learning_sessions")
-      .select("session_id, profile_id, batch_id")
-      .in("profile_id", profileIds),
-    supabaseAdmin
-      .from("trn_submissions")
-      .select("profile_id, session_id, final_score")
-      .in("profile_id", profileIds),
+  const [sessions, submissions, batchesResult] = await Promise.all([
+    fetchAllByIds<SessionRow>(profileIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_learning_sessions")
+        .select("session_id, profile_id, batch_id")
+        .in("profile_id", ids)
+        .order("session_id", { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllByIds<SubmissionRow>(profileIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_submissions")
+        .select("profile_id, session_id, final_score")
+        .in("profile_id", ids)
+        .order("submission_id", { ascending: true })
+        .range(from, to),
+    ),
     supabaseAdmin
       .from("mst_experiment_batches")
       .select("batch_id, batch_type, batch_code, set_type_id"),
   ]);
-  if (sessionsResult.error) throw sessionsResult.error;
-  if (submissionsResult.error) throw submissionsResult.error;
   if (batchesResult.error) throw batchesResult.error;
 
-  const sessionMap = new Map(((sessionsResult.data ?? []) as SessionRow[]).map((row) => [row.session_id, row]));
+  const sessionMap = new Map(sessions.map((row) => [row.session_id, row]));
   const batchMap = new Map(((batchesResult.data ?? []) as BatchRow[]).map((row) => [row.batch_id, row]));
   const summary = new Map<string, { lab_done: number; assignment_score: number; exam_score: number; submission_count: number }>();
 
@@ -240,11 +236,11 @@ async function getScoreSummary(profileIds: string[]) {
     summary.set(profileId, { lab_done: 0, assignment_score: 0, exam_score: 0, submission_count: 0 });
   }
 
-  for (const submission of (submissionsResult.data ?? []) as SubmissionRow[]) {
+  for (const submission of submissions) {
     const current = summary.get(submission.profile_id);
     if (!current) continue;
     const session = sessionMap.get(submission.session_id);
-    const family = batchFamily(session?.batch_id ? batchMap.get(session.batch_id) : undefined);
+    const family = getBatchFamily(session?.batch_id ? batchMap.get(session.batch_id) : undefined);
     const score = Number(submission.final_score ?? 0);
     current.submission_count += 1;
     if (family === "lab") current.lab_done += 1;
@@ -271,10 +267,6 @@ export async function GET(request: NextRequest, context: RouteContext) {
     if (!classItem) throw new Error("Class not found.");
 
     const students = await getStudents(classId);
-    const activeProfileIds = students
-      .filter((item) => item.status === "active")
-      .map((item) => item.profile_id)
-      .filter(Boolean);
     const contentSets = await getContentSets(classId);
     return NextResponse.json({
       class: {

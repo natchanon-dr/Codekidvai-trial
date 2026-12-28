@@ -20,3 +20,20 @@ export async function fetchAllPages<T>(
     if (!data || data.length < PAGE_SIZE) return rows;
   }
 }
+
+// Ids are sent in the request URL, so a long .in() list can exceed its limit.
+export const ID_CHUNK_SIZE = 100;
+
+/** Reads every row matching a long id list: chunks the ids and pages each chunk. */
+export async function fetchAllByIds<T>(
+  ids: readonly string[],
+  page: (chunk: string[], from: number, to: number) => PromiseLike<PageResult<T>>,
+): Promise<T[]> {
+  const unique = [...new Set(ids.filter(Boolean))];
+  const rows: T[] = [];
+  for (let i = 0; i < unique.length; i += ID_CHUNK_SIZE) {
+    const chunk = unique.slice(i, i + ID_CHUNK_SIZE);
+    rows.push(...(await fetchAllPages<T>((from, to) => page(chunk, from, to))));
+  }
+  return rows;
+}

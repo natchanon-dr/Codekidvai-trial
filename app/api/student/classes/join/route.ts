@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuthenticatedProfile } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { getSetTemplate } from "@/lib/set-assignments";
 
 type JoinClassBody = {
   class_code?: string;
@@ -31,16 +32,9 @@ async function assignClassSetsToStudent(classId: string, profileId: string, now:
   if (setsError || !classSets || classSets.length === 0) return;
 
   for (const { batch_id } of classSets as { batch_id: string }[]) {
-    const { data: tasks } = await supabaseAdmin
-      .from("trn_task_assignments")
-      .select("task_id, assigned_order, assigned_group, is_required, is_unlocked")
-      .eq("batch_id", batch_id)
-      .order("assigned_order", { ascending: true });
-
-    if (!tasks || tasks.length === 0) continue;
-    const seen = new Map<string, typeof tasks[0]>();
-    for (const t of tasks) { if (!seen.has(t.task_id)) seen.set(t.task_id, t); }
-    const rows = [...seen.values()].map(t => ({
+    const tasks = await getSetTemplate(batch_id);
+    if (tasks.length === 0) continue;
+    const rows = tasks.map(t => ({
       batch_id,
       profile_id: profileId,
       task_id: t.task_id,

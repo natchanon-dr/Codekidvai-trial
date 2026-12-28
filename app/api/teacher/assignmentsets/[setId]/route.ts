@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { getBatchFamily, isAssignmentBatch } from "@/lib/batch-family";
+import { normalizeTaskOrder, planSetTasks, SetUpdateConflictError } from "@/lib/set-assignments";
+import { fetchAllPages } from "@/lib/supabase-paging";
 
 type BatchRow = {
   batch_id: string;
@@ -33,27 +36,8 @@ type UpdateSetBody = {
   }>;
 };
 
-function isAssignmentSet(batch: BatchRow) {
-  return (
-    batch.set_type_id === 1 ||
-    batch.batch_type === "assignment_set" ||
-    batch.batch_code?.startsWith("SA") ||
-    batch.batch_code?.startsWith("A")
-  );
-}
-
 function isManagedSet(batch: BatchRow) {
-  return (
-    isAssignmentSet(batch) ||
-    batch.set_type_id === 2 ||
-    batch.batch_type === "exam_set" ||
-    batch.batch_code?.startsWith("SX") ||
-    batch.batch_type === "lab_set" ||
-    batch.batch_code?.startsWith("SE") ||
-    batch.batch_code?.startsWith("SL") ||
-    batch.batch_code?.startsWith("E") ||
-    batch.batch_code?.startsWith("L")
-  );
+  return isAssignmentBatch(batch) || getBatchFamily(batch) !== "assignment";
 }
 
 async function getBatch(setId: string) {
@@ -82,14 +66,15 @@ export async function GET(
       return NextResponse.json({ error: "You are not allowed to view this assignment set." }, { status: 403 });
     }
 
-    const { data: assignmentRows, error: assignmentError } = await supabaseAdmin
-      .from("trn_task_assignments")
-      .select("assignment_id, batch_id, profile_id, task_id, status, assigned_order")
-      .eq("batch_id", setId)
-      .order("assigned_order", { ascending: true });
-    if (assignmentError) throw assignmentError;
-
-    const assignments = (assignmentRows ?? []) as AssignmentRow[];
+    const assignments = await fetchAllPages<AssignmentRow>((from, to) =>
+      supabaseAdmin
+        .from("trn_task_assignments")
+        .select("assignment_id, batch_id, profile_id, task_id, status, assigned_order")
+        .eq("batch_id", setId)
+        .order("assigned_order", { ascending: true })
+        .order("assignment_id", { ascending: true })
+        .range(from, to),
+    );
     const taskIds = [...new Set(assignments.map((row) => row.task_id))];
     const profileIds = [...new Set(assignments.map((row) => row.profile_id))];
     const ownerIds = set.created_by ? [set.created_by] : [];
@@ -172,57 +157,24 @@ export async function PATCH(
       updates.batch_description = body.batch_description.trim() || null;
     }
 
+    // Plan first: a refused task change must not leave the set half-updated.
+    const applyTasks = Array.isArray(body.assignments)
+      ? await planSetTasks(setId, normalizeTaskOrder(body.assignments), set.created_by)
+      : null;
+
     const { error } = await supabaseAdmin
       .from("mst_experiment_batches")
       .update(updates)
       .eq("batch_id", setId);
     if (error) throw error;
 
-    if (Array.isArray(body.assignments)) {
-      const taskIds = [...new Set(body.assignments.map((item) => String(item.task_id ?? "").trim()).filter(Boolean))];
-      const orderByTaskId = new Map(taskIds.map((taskId, index) => [taskId, index + 1]));
-      for (const item of body.assignments) {
-        const taskId = String(item.task_id ?? "").trim();
-        if (!taskId) continue;
-        orderByTaskId.set(taskId, Math.max(1, Number(item.assigned_order ?? orderByTaskId.get(taskId) ?? 1)));
-      }
-
-      const { data: existingRows, error: existingError } = await supabaseAdmin
-        .from("trn_task_assignments")
-        .select("profile_id")
-        .eq("batch_id", setId);
-      if (existingError) throw existingError;
-
-      const profileIds = [...new Set((existingRows ?? []).map((row) => row.profile_id).filter(Boolean))];
-      if (profileIds.length === 0 && set.created_by) profileIds.push(set.created_by);
-
-      let deleteQuery = supabaseAdmin.from("trn_task_assignments").delete().eq("batch_id", setId);
-      if (taskIds.length > 0) deleteQuery = deleteQuery.not("task_id", "in", `(${taskIds.join(",")})`);
-      const { error: deleteError } = await deleteQuery;
-      if (deleteError) throw deleteError;
-
-      if (taskIds.length > 0 && profileIds.length > 0) {
-        const now = new Date().toISOString();
-        const rows = profileIds.flatMap((profileId) => taskIds.map((taskId) => ({
-          batch_id: setId,
-          profile_id: profileId,
-          task_id: taskId,
-          assigned_order: orderByTaskId.get(taskId) ?? 1,
-          assigned_group: null,
-          is_required: true,
-          is_unlocked: true,
-          status: "assigned",
-          assigned_at: now,
-        })));
-        const { error: upsertError } = await supabaseAdmin
-          .from("trn_task_assignments")
-          .upsert(rows, { onConflict: "batch_id,profile_id,task_id", ignoreDuplicates: false });
-        if (upsertError) throw upsertError;
-      }
-    }
+    if (applyTasks) await applyTasks();
 
     return NextResponse.json({ ok: true, updates });
   } catch (error) {
+    if (error instanceof SetUpdateConflictError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
     console.error("Teacher assignment set update API error:", error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Failed to update assignment set." },

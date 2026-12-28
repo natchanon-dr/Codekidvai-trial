@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { fetchAllByIds } from "@/lib/supabase-paging";
 
 const STABLE_2C3L_KEYS = [
   "c1_correctness_result",
@@ -140,14 +141,15 @@ export async function GET(request: NextRequest) {
     }
 
     // Get assignments + task IDs for this batch
-    const { data: assignmentRows, error: assignmentError } = await supabaseAdmin
-      .from("trn_task_assignments")
-      .select("profile_id, task_id")
-      .eq("batch_id", batchId)
-      .in("profile_id", profileIds);
-    if (assignmentError) throw assignmentError;
-
-    const assignments = assignmentRows ?? [];
+    const assignments = await fetchAllByIds<{ profile_id: string; task_id: string }>(profileIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_task_assignments")
+        .select("profile_id, task_id")
+        .eq("batch_id", batchId)
+        .in("profile_id", ids)
+        .order("assignment_id", { ascending: true })
+        .range(from, to),
+    );
     const taskIds = [...new Set(assignments.map((a) => a.task_id).filter(Boolean))];
     const totalAssignments = assignments.length;
 
@@ -203,11 +205,16 @@ export async function GET(request: NextRequest) {
     let missRubricScores = 0;
     if (submissionsWithVersion.length > 0) {
       const versionedIds = submissionsWithVersion.map((s) => s.submission_id).filter(Boolean);
-      const { data: rubricRows } = await supabaseAdmin
-        .from("trn_submission_rubric_scores")
-        .select("submission_id")
-        .in("submission_id", versionedIds);
-      const coveredIds = new Set((rubricRows ?? []).map((r) => r.submission_id));
+      const rubricRows = await fetchAllByIds<{ submission_id: string }>(versionedIds, (ids, from, to) =>
+        supabaseAdmin
+          .from("trn_submission_rubric_scores")
+          .select("submission_id")
+          .in("submission_id", ids)
+          .order("submission_id", { ascending: true })
+          .order("criterion_key", { ascending: true })
+          .range(from, to),
+      );
+      const coveredIds = new Set(rubricRows.map((r) => r.submission_id));
       missRubricScores = versionedIds.filter((id) => !coveredIds.has(id)).length;
     }
     checks.push(
@@ -305,12 +312,17 @@ export async function GET(request: NextRequest) {
 
     let orphanCount = 0;
     if (submissionIds.length > 0) {
-      const { data: allRubricRows } = await supabaseAdmin
-        .from("trn_submission_rubric_scores")
-        .select("submission_id")
-        .in("submission_id", submissionIds);
+      const allRubricRows = await fetchAllByIds<{ submission_id: string }>(submissionIds, (ids, from, to) =>
+        supabaseAdmin
+          .from("trn_submission_rubric_scores")
+          .select("submission_id")
+          .in("submission_id", ids)
+          .order("submission_id", { ascending: true })
+          .order("criterion_key", { ascending: true })
+          .range(from, to),
+      );
       const submissionIdSet = new Set(submissionIds);
-      orphanCount = (allRubricRows ?? []).filter(
+      orphanCount = allRubricRows.filter(
         (r) => !submissionIdSet.has(r.submission_id),
       ).length;
     }

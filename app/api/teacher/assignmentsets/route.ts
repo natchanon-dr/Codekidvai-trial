@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { getBatchFamily, isAssignmentBatch } from "@/lib/batch-family";
+import { fetchAllByIds } from "@/lib/supabase-paging";
 
 type BatchRow = {
   batch_id: string;
@@ -42,21 +44,6 @@ type CreateSetBody = {
   status?: string;
   selected_task_ids?: string[];
 };
-
-function isAssignmentSet(batch: BatchRow) {
-  return (
-    batch.set_type_id === 1 ||
-    batch.batch_type === "assignment_set" ||
-    batch.batch_code?.startsWith("SA") ||
-    batch.batch_code?.startsWith("A")
-  );
-}
-
-function getBatchFamily(batch: BatchRow): "assignment" | "lab" | "exam" {
-  if (batch.set_type_id === 2 || batch.batch_type === "exam_set" || batch.batch_code?.startsWith("SX") || batch.batch_code?.startsWith("SE") || batch.batch_code?.startsWith("X") || batch.batch_code?.startsWith("E")) return "exam";
-  if (batch.batch_type === "lab_set" || batch.batch_code?.startsWith("SL") || batch.batch_code?.startsWith("L")) return "lab";
-  return "assignment";
-}
 
 async function getBatches() {
   const fullSelect = "batch_id, batch_code, batch_name, batch_description, batch_type, status, created_by, created_at, updated_at, set_type_id";
@@ -161,7 +148,7 @@ export async function GET(request: NextRequest) {
     const family = request.nextUrl.searchParams.get("family") ?? "assignment";
     const allAssignmentSets = (await getBatches()).filter((batch) => {
       if (family === "lab" || family === "exam") return getBatchFamily(batch) === family;
-      return isAssignmentSet(batch);
+      return isAssignmentBatch(batch);
     });
     const visibleSets = scope === "all" || profile.role === "admin"
       ? allAssignmentSets
@@ -170,13 +157,15 @@ export async function GET(request: NextRequest) {
     const setIds = visibleSets.map((set) => set.batch_id);
     const ownerIds = [...new Set(visibleSets.map((set) => set.created_by).filter(Boolean))];
 
-    const [{ data: assignmentRows, error: assignmentError }, { data: ownerRows, error: ownerError }] = await Promise.all([
-      setIds.length
-        ? supabaseAdmin
-            .from("trn_task_assignments")
-            .select("assignment_id, batch_id, profile_id, task_id, status")
-            .in("batch_id", setIds)
-        : Promise.resolve({ data: [], error: null }),
+    const [assignments, { data: ownerRows, error: ownerError }] = await Promise.all([
+      fetchAllByIds<AssignmentRow>(setIds, (ids, from, to) =>
+        supabaseAdmin
+          .from("trn_task_assignments")
+          .select("assignment_id, batch_id, profile_id, task_id, status")
+          .in("batch_id", ids)
+          .order("assignment_id", { ascending: true })
+          .range(from, to),
+      ),
       ownerIds.length
         ? supabaseAdmin
             .from("mst_profiles")
@@ -184,10 +173,8 @@ export async function GET(request: NextRequest) {
             .in("profile_id", ownerIds)
         : Promise.resolve({ data: [], error: null }),
     ]);
-    if (assignmentError) throw assignmentError;
     if (ownerError) throw ownerError;
 
-    const assignments = (assignmentRows ?? []) as AssignmentRow[];
     const allAssignedProfileIds = [...new Set(assignments.map((row) => row.profile_id).filter(Boolean))];
     const classStudents = await getClassStudents(allAssignedProfileIds);
     const classIds = [...new Set(classStudents.map((row) => row.class_id).filter(Boolean))];

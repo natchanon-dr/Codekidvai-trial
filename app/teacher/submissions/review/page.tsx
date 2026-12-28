@@ -424,6 +424,7 @@ export default function TeacherSubmissionReviewPage() {
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         submission_id: task.submission.submission_id,
+        submitted_at: task.submission.submitted_at,
         review_status: status,
         review_score: getTaskScore(student, task),
         teacher_feedback: task.submission.teacher_feedback ?? null,

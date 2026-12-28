@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { getBatchFamily, isAssignmentBatch } from "@/lib/batch-family";
 
 type BatchRow = {
   batch_id: string;
@@ -13,26 +14,6 @@ type BatchRow = {
 
 type ClassRow = { class_id: string };
 type ClassStudentRow = { profile_id: string };
-
-function isAssignmentBatch(batch: BatchRow) {
-  return (
-    batch.set_type_id === 1 ||
-    batch.batch_type === "assignment_set" ||
-    batch.batch_code?.startsWith("SA") ||
-    batch.batch_code?.startsWith("A")
-  );
-}
-
-function isExamBatch(batch: BatchRow) {
-  return (
-    batch.set_type_id === 2 ||
-    batch.batch_type === "exam_set" ||
-    batch.batch_code?.startsWith("SX") ||
-    batch.batch_code?.startsWith("X") ||
-    batch.batch_code?.startsWith("SE") ||
-    batch.batch_code?.startsWith("E")
-  );
-}
 
 async function getBatches() {
   const first = await supabaseAdmin
@@ -89,7 +70,7 @@ export async function GET(request: NextRequest) {
       ? batches
       : batches.filter((batch) => batch.created_by === profile.profile_id);
     const assignmentSets = visibleBatches.filter(isAssignmentBatch);
-    const examSets = visibleBatches.filter(isExamBatch);
+    const examSets = visibleBatches.filter((batch) => getBatchFamily(batch) === "exam");
     const activeClasses = await getActiveClasses(profile.profile_id, profile.role);
     const classStudents = await getActiveClassStudents(activeClasses.map((row) => row.class_id));
     const uniqueStudentIds = new Set(classStudents.map((row) => row.profile_id).filter(Boolean));

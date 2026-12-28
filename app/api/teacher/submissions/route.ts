@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { getBatchFamily as deriveBatchFamily } from "@/lib/batch-family";
+import { fetchAllByIds } from "@/lib/supabase-paging";
+import { canReviewSet } from "@/lib/teacher-access";
 import type { RubricScoreRow } from "@/types/dataset";
 
 type BatchFamily = "assignment" | "exam";
@@ -19,13 +22,6 @@ type ClassStudentRow = {
   status: string | null;
 };
 
-type ProfileRow = {
-  profile_id: string;
-  participant_code: string | null;
-  display_name: string | null;
-  academy_member_id?: string | null;
-};
-
 type AssignmentRow = {
   batch_id: string;
   profile_id: string;
@@ -40,6 +36,7 @@ type BatchRow = {
   batch_name: string | null;
   batch_type: string | null;
   status: string | null;
+  created_by: string | null;
   set_type_id?: number | null;
 };
 
@@ -75,36 +72,18 @@ type TaskReviewStatus = "submitted" | "reviewed" | "completed";
 
 type ReviewUpdateBody = {
   submission_id?: string;
+  /** submitted_at of the answer the teacher was looking at. */
+  submitted_at?: string | null;
   review_status?: TaskReviewStatus;
   review_score?: number | null;
   teacher_feedback?: string | null;
 };
 
+// Lab sets are intentionally excluded from the teacher review interface.
 function getBatchFamily(batch: BatchRow | undefined): BatchFamily | null {
   if (!batch) return null;
-  // NOTE: batch_type === "exam_set" and batch_type === "lab_set" are dead code —
-  // mst_experiment_batches.batch_type CHECK is ('pilot','main','practice'); those
-  // values never exist in the database. Removed to prevent confusion.
-  //
-  // NOTE: set_type_id === 2 is a legacy numeric signal whose schema origin is
-  // unknown — it is not defined in any migration file. Left in place but treat
-  // as untrusted until the column origin is confirmed.
-  //
-  // The canonical source for activity type is tb_class_sets.family (keyed on
-  // (class_id, batch_id)). Replacing the heuristics below with a canonical
-  // join requires class_id context and is tracked as a separate issue.
-  if (
-    batch.set_type_id === 2 ||
-    batch.batch_code?.startsWith("SX") ||
-    batch.batch_code?.startsWith("SE") ||
-    batch.batch_code?.startsWith("X") ||
-    batch.batch_code?.startsWith("E")
-  ) return "exam";
-  // Lab batches are intentionally excluded from the teacher review interface
-  // (assignment_sets and exam_sets only). Batches matching lab-prefix heuristics
-  // return null and are skipped in the response.
-  if (batch.batch_code?.startsWith("SL") || batch.batch_code?.startsWith("L")) return null;
-  return "assignment";
+  const family = deriveBatchFamily(batch);
+  return family === "lab" ? null : family;
 }
 
 function compareCodeName<T extends { batch_code?: string | null; batch_name?: string | null }>(a: T, b: T) {
@@ -175,18 +154,27 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ classes: classes.map((item) => ({ ...item, assignment_sets: [], exam_sets: [] })) });
     }
 
-    const [{ data: profileRows, error: profileError }, { data: assignmentRows, error: assignmentError }] = await Promise.all([
+    const [{ data: profileRows, error: profileError }, assignments, { data: classSetRows, error: classSetError }] = await Promise.all([
       supabaseAdmin
         .from("mst_profiles")
         .select("profile_id, participant_code, display_name")
         .in("profile_id", profileIds),
+      fetchAllByIds<AssignmentRow>(profileIds, (ids, from, to) =>
+        supabaseAdmin
+          .from("trn_task_assignments")
+          .select("batch_id, profile_id, task_id, assigned_order, status")
+          .in("profile_id", ids)
+          .order("assignment_id", { ascending: true })
+          .range(from, to),
+      ),
       supabaseAdmin
-        .from("trn_task_assignments")
-        .select("batch_id, profile_id, task_id, assigned_order, status")
-        .in("profile_id", profileIds),
+        .from("tb_class_sets")
+        .select("class_id, batch_id")
+        .in("class_id", classIds),
     ]);
     if (profileError) throw profileError;
-    if (assignmentError) throw assignmentError;
+    if (classSetError) throw classSetError;
+    const linkedSets = new Set((classSetRows ?? []).map((row) => `${row.class_id}:${row.batch_id}`));
 
     const participantCodes = ((profileRows ?? []) as { participant_code: string | null }[])
       .map((r) => r.participant_code)
@@ -206,15 +194,14 @@ export async function GET(request: NextRequest) {
         .map((r) => [r.profile_id, { ...r, academy_member_id: memberMap.get(r.participant_code ?? "") ?? null }]),
     );
 
-    const assignments = (assignmentRows ?? []) as AssignmentRow[];
     const batchIds = [...new Set(assignments.map((row) => row.batch_id).filter(Boolean))];
     const taskIds = [...new Set(assignments.map((row) => row.task_id).filter(Boolean))];
 
-    const [{ data: batchRows, error: batchError }, { data: taskRows, error: taskError }, { data: submissionRows, error: submissionError }] = await Promise.all([
+    const [{ data: batchRows, error: batchError }, { data: taskRows, error: taskError }, submissions] = await Promise.all([
       batchIds.length
         ? supabaseAdmin
             .from("mst_experiment_batches")
-            .select("batch_id, batch_code, batch_name, batch_type, status, set_type_id")
+            .select("batch_id, batch_code, batch_name, batch_type, status, created_by, set_type_id")
             .in("batch_id", batchIds)
         : Promise.resolve({ data: [], error: null }),
       taskIds.length
@@ -223,29 +210,31 @@ export async function GET(request: NextRequest) {
             .select("task_id, task_code, task_title, max_score")
             .in("task_id", taskIds)
         : Promise.resolve({ data: [], error: null }),
-      taskIds.length
-        ? supabaseAdmin
-            .from("trn_submissions")
-            .select("submission_id, profile_id, batch_id, task_id, final_answer_text, auto_score, review_score, review_status, teacher_feedback, reviewed_by, reviewed_at, final_score, is_passed, submitted_at, total_run_count, total_attempt_count, time_to_first_correct_sec, rubric_applied_version")
-            .in("profile_id", profileIds)
-            .in("task_id", taskIds)
-        : Promise.resolve({ data: [], error: null }),
+      fetchAllByIds<SubmissionRow>(profileIds, (ids, from, to) =>
+        supabaseAdmin
+          .from("trn_submissions")
+          .select("submission_id, profile_id, batch_id, task_id, final_answer_text, auto_score, review_score, review_status, teacher_feedback, reviewed_by, reviewed_at, final_score, is_passed, submitted_at, total_run_count, total_attempt_count, time_to_first_correct_sec, rubric_applied_version")
+          .in("profile_id", ids)
+          .order("submission_id", { ascending: true })
+          .range(from, to),
+      ),
     ]);
     if (batchError) throw batchError;
     if (taskError) throw taskError;
-    if (submissionError) throw submissionError;
 
     // B1: batch-fetch criterion-level rubric scores for all submissions
-    const submissions = (submissionRows ?? []) as SubmissionRow[];
     const submissionIds = submissions.map((s) => s.submission_id).filter(Boolean);
-    const { data: rubricRows } = submissionIds.length
-      ? await supabaseAdmin
-          .from("trn_submission_rubric_scores")
-          .select("submission_id, criterion_key, criterion_label, criterion_score, max_criterion_score")
-          .in("submission_id", submissionIds)
-      : { data: [] };
+    const rubricRows = await fetchAllByIds<RubricScoreRow>(submissionIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_submission_rubric_scores")
+        .select("submission_id, criterion_key, criterion_label, criterion_score, max_criterion_score")
+        .in("submission_id", ids)
+        .order("submission_id", { ascending: true })
+        .order("criterion_key", { ascending: true })
+        .range(from, to),
+    );
     const rubricMap = new Map<string, RubricScoreRow[]>();
-    for (const row of (rubricRows ?? []) as RubricScoreRow[]) {
+    for (const row of rubricRows) {
       const existing = rubricMap.get(row.submission_id) ?? [];
       existing.push(row);
       rubricMap.set(row.submission_id, existing);
@@ -272,6 +261,13 @@ export async function GET(request: NextRequest) {
       const family = getBatchFamily(batch);
       if (!family) continue;
       for (const classId of profileClasses.get(assignment.profile_id) ?? []) {
+        const allowed = canReviewSet({
+          role: profile.role,
+          profileId: profile.profile_id,
+          setCreatedBy: batch?.created_by,
+          linkedToClass: linkedSets.has(`${classId}:${assignment.batch_id}`),
+        });
+        if (!allowed) continue;
         const setKey = `${family}:${assignment.batch_id}`;
         const classSets = classSetStudentTasks.get(classId);
         if (!classSets) continue;
@@ -396,17 +392,42 @@ async function requireReviewAccess(submission: SubmissionRow, profileId: string,
   const classIds = (classRows ?? []).map((row) => row.class_id).filter(Boolean);
   if (classIds.length === 0) throw new Error("Submission not found for this teacher.");
 
-  const { data: membership, error: membershipError } = await supabaseAdmin
+  const { data: memberships, error: membershipError } = await supabaseAdmin
     .from("tb_class_students")
-    .select("class_student_id")
+    .select("class_id")
     .eq("profile_id", submission.profile_id)
     .eq("status", "active")
-    .in("class_id", classIds)
-    .limit(1)
-    .maybeSingle();
+    .in("class_id", classIds);
   if (membershipError) throw membershipError;
-  if (!membership) throw new Error("Submission not found for this teacher.");
+  const sharedClassIds = (memberships ?? []).map((row) => row.class_id);
+  if (sharedClassIds.length === 0 || !submission.batch_id) throw new Error("Submission not found for this teacher.");
+
+  const [{ data: batch, error: batchError }, { data: links, error: linkError }] = await Promise.all([
+    supabaseAdmin
+      .from("mst_experiment_batches")
+      .select("created_by")
+      .eq("batch_id", submission.batch_id)
+      .maybeSingle(),
+    supabaseAdmin
+      .from("tb_class_sets")
+      .select("class_id")
+      .eq("batch_id", submission.batch_id)
+      .in("class_id", sharedClassIds)
+      .limit(1),
+  ]);
+  if (batchError) throw batchError;
+  if (linkError) throw linkError;
+  const allowed = canReviewSet({
+    role,
+    profileId,
+    setCreatedBy: batch?.created_by,
+    linkedToClass: (links ?? []).length > 0,
+  });
+  if (!allowed) throw new Error("Submission not found for this teacher.");
 }
+
+const STALE_ANSWER_MESSAGE =
+  "The student submitted a new answer after you opened this page. Reload to review the latest answer.";
 
 export async function PATCH(request: NextRequest) {
   try {
@@ -424,6 +445,10 @@ export async function PATCH(request: NextRequest) {
 
     const submission = submissionData as SubmissionRow;
     await requireReviewAccess(submission, profile.profile_id, profile.role);
+
+    if (body.submitted_at !== undefined && body.submitted_at !== submission.submitted_at) {
+      return NextResponse.json({ error: STALE_ANSWER_MESSAGE }, { status: 409 });
+    }
 
     const updatePayload: Record<string, string | number | null> = {
       reviewed_by: profile.profile_id,
@@ -457,13 +482,18 @@ export async function PATCH(request: NextRequest) {
       updatePayload.teacher_feedback = feedback || null;
     }
 
-    const { data, error } = await supabaseAdmin
+    // Matching submitted_at makes the save fail if a resubmission lands in between.
+    const update = supabaseAdmin
       .from("trn_submissions")
       .update(updatePayload)
-      .eq("submission_id", submissionId)
+      .eq("submission_id", submissionId);
+    const { data, error } = await (submission.submitted_at
+      ? update.eq("submitted_at", submission.submitted_at)
+      : update)
       .select("submission_id, profile_id, batch_id, task_id, final_answer_text, auto_score, review_score, review_status, teacher_feedback, reviewed_by, reviewed_at, final_score, is_passed, submitted_at, total_run_count, total_attempt_count")
-      .single();
+      .maybeSingle();
     if (error) throw error;
+    if (!data) return NextResponse.json({ error: STALE_ANSWER_MESSAGE }, { status: 409 });
 
     return NextResponse.json({ submission: data });
   } catch (error) {

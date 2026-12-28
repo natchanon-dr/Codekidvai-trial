@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTeacherOrAdmin } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { getBatchFamily } from "@/lib/batch-family";
+import { fetchAllByIds } from "@/lib/supabase-paging";
 
 type ClassRow = {
   class_id: string;
@@ -73,13 +75,6 @@ type AssignmentRecord = {
   max_score: number | null;
 };
 
-function batchFamily(batch: BatchRow | undefined) {
-  if (!batch) return "assignment";
-  if (batch.set_type_id === 2 || batch.batch_type === "exam_set" || batch.batch_code?.startsWith("SX") || batch.batch_code?.startsWith("SE") || batch.batch_code?.startsWith("X") || batch.batch_code?.startsWith("E")) return "exam";
-  if (batch.batch_type === "lab_set" || batch.batch_code?.startsWith("SL") || batch.batch_code?.startsWith("L")) return "lab";
-  return "assignment";
-}
-
 function buildFeedback(assignmentScore: number, examScore: number, labDone: number) {
   if (assignmentScore === 0 && examScore === 0 && labDone === 0) return "ยังไม่มีข้อมูลการทำงาน";
   if (assignmentScore < 60) return "ควรทบทวน Assignment และฝึกทำโจทย์พื้นฐานเพิ่ม";
@@ -109,34 +104,42 @@ async function getClasses(profileId: string, role: string) {
 async function getScoreSummary(profileIds: string[]) {
   if (profileIds.length === 0) return new Map<string, { lab_done: number; assignment_score: number; exam_score: number; submission_count: number; assignment_records: AssignmentRecord[] }>();
 
-  const [sessionsResult, submissionsResult, batchesResult, assignmentsResult] = await Promise.all([
-    supabaseAdmin
-      .from("trn_learning_sessions")
-      .select("session_id, profile_id, batch_id")
-      .in("profile_id", profileIds),
-    supabaseAdmin
-      .from("trn_submissions")
-      .select("profile_id, session_id, batch_id, task_id, final_score")
-      .in("profile_id", profileIds),
+  const [sessions, submissions, batchesResult, assignmentRows] = await Promise.all([
+    fetchAllByIds<SessionRow>(profileIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_learning_sessions")
+        .select("session_id, profile_id, batch_id")
+        .in("profile_id", ids)
+        .order("session_id", { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllByIds<SubmissionRow>(profileIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_submissions")
+        .select("profile_id, session_id, batch_id, task_id, final_score")
+        .in("profile_id", ids)
+        .order("submission_id", { ascending: true })
+        .range(from, to),
+    ),
     supabaseAdmin
       .from("mst_experiment_batches")
       .select("batch_id, batch_type, batch_code, batch_name, set_type_id"),
-    supabaseAdmin
-      .from("trn_task_assignments")
-      .select("batch_id, profile_id, task_id, assigned_order")
-      .in("profile_id", profileIds),
+    fetchAllByIds<AssignmentRow>(profileIds, (ids, from, to) =>
+      supabaseAdmin
+        .from("trn_task_assignments")
+        .select("batch_id, profile_id, task_id, assigned_order")
+        .in("profile_id", ids)
+        .order("assignment_id", { ascending: true })
+        .range(from, to),
+    ),
   ]);
-  if (sessionsResult.error) throw sessionsResult.error;
-  if (submissionsResult.error) throw submissionsResult.error;
   if (batchesResult.error) throw batchesResult.error;
-  if (assignmentsResult.error) throw assignmentsResult.error;
 
-  const sessionMap = new Map(((sessionsResult.data ?? []) as SessionRow[]).map((row) => [row.session_id, row]));
+  const sessionMap = new Map(sessions.map((row) => [row.session_id, row]));
   const batchMap = new Map(((batchesResult.data ?? []) as BatchRow[]).map((row) => [row.batch_id, row]));
-  const assignmentRows = (assignmentsResult.data ?? []) as AssignmentRow[];
   const assignmentTaskIds = [...new Set(
     assignmentRows
-      .filter((row) => batchFamily(batchMap.get(row.batch_id)) === "assignment")
+      .filter((row) => getBatchFamily(batchMap.get(row.batch_id)) === "assignment")
       .map((row) => row.task_id)
       .filter(Boolean),
   )];
@@ -150,7 +153,7 @@ async function getScoreSummary(profileIds: string[]) {
 
   const taskMap = new Map(((taskRows ?? []) as TaskRow[]).map((row) => [row.task_id, row]));
   const scoreByProfileTask = new Map<string, number>();
-  for (const submission of (submissionsResult.data ?? []) as SubmissionRow[]) {
+  for (const submission of submissions) {
     const session = sessionMap.get(submission.session_id);
     const batchId = submission.batch_id ?? session?.batch_id;
     if (!batchId || !submission.task_id) continue;
@@ -163,11 +166,11 @@ async function getScoreSummary(profileIds: string[]) {
     summary.set(profileId, { lab_done: 0, assignment_score: 0, exam_score: 0, submission_count: 0, assignment_records: [] });
   }
 
-  for (const submission of (submissionsResult.data ?? []) as SubmissionRow[]) {
+  for (const submission of submissions) {
     const current = summary.get(submission.profile_id);
     if (!current) continue;
     const session = sessionMap.get(submission.session_id);
-    const family = batchFamily(session?.batch_id ? batchMap.get(session.batch_id) : undefined);
+    const family = getBatchFamily(session?.batch_id ? batchMap.get(session.batch_id) : undefined);
     const score = Number(submission.final_score ?? 0);
     current.submission_count += 1;
     if (family === "lab") current.lab_done += 1;
@@ -177,7 +180,7 @@ async function getScoreSummary(profileIds: string[]) {
 
   for (const row of assignmentRows) {
     const batch = batchMap.get(row.batch_id);
-    if (batchFamily(batch) !== "assignment") continue;
+    if (getBatchFamily(batch) !== "assignment") continue;
     const current = summary.get(row.profile_id);
     if (!current) continue;
     const task = taskMap.get(row.task_id);
