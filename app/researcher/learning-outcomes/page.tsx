@@ -121,6 +121,7 @@ const OUTCOME_PLAN = [
 interface ReviewSummary {
   total_learner_batches: number;
   teacher_reviewed: number;
+  teacher_reviewed_participants: number;
   at_risk_count: number;
   not_risk_count: number;
   threshold_target: number;
@@ -263,7 +264,7 @@ export default function LearningOutcomesPage() {
           ) : (
             <span className="shrink-0 inline-flex items-center px-3 py-1 rounded-full text-xs font-bold border bg-amber-100 text-amber-700 border-amber-200">
               {reviewSummary
-                ? `${reviewSummary.teacher_reviewed}/${reviewSummary.threshold_target} reviewed`
+                ? `${reviewSummary.teacher_reviewed_participants}/${reviewSummary.threshold_target} participants reviewed`
                 : "Awaiting Phase 5 C"}
             </span>
           )}
@@ -316,7 +317,7 @@ export default function LearningOutcomesPage() {
             {/* Progress bar */}
             <div>
               <div className="flex items-center justify-between text-[11px] text-[#64748B] mb-1">
-                <span>{reviewSummary.teacher_reviewed} / {reviewSummary.threshold_target} for confirmatory</span>
+                <span>{reviewSummary.teacher_reviewed_participants} / {reviewSummary.threshold_target} participants for confirmatory</span>
                 <span className="font-semibold">{reviewSummary.threshold_pct}%</span>
               </div>
               <div className="h-2 rounded-full bg-[#F1F5F9] overflow-hidden">
