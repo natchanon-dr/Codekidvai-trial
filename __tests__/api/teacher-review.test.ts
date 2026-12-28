@@ -50,15 +50,17 @@ function makeChain(result: { data: unknown; error: null }) {
 }
 
 /** Fully scored, teacher-reviewed submissions for the given (profile, batch) pairs. */
-function setupMocks(pairs: Array<{ profile_id: string; batch_id: string }>) {
+function setupMocks(
+  pairs: Array<{ profile_id: string; batch_id: string; review_status?: string; criteria?: string[] }>,
+) {
   const submissions: Submission[] = pairs.map((p, i) => ({
     submission_id: `sub-${i}`,
     profile_id: p.profile_id,
     batch_id: p.batch_id,
-    review_status: "completed",
+    review_status: p.review_status ?? "completed",
   }));
-  const rubricRows = submissions.flatMap((s) =>
-    CRITERIA.map((criterion_key) => ({
+  const rubricRows = submissions.flatMap((s, i) =>
+    (pairs[i].criteria ?? CRITERIA).map((criterion_key) => ({
       submission_id: s.submission_id,
       criterion_key,
       criterion_score: 4,
@@ -144,5 +146,49 @@ describe("GET /api/researcher/teacher-review — confirmatory gate", () => {
     expect(sm.participant_threshold_met).toBe(true);
     expect(sm.group_split_verified).toBe(false);
     expect(sm.confirmatory_ready).toBe(false);
+  });
+});
+
+describe("GET /api/researcher/teacher-review — validated-label gate (D4)", () => {
+  beforeEach(() => {
+    mockFrom.mockReset();
+  });
+
+  const p = { profile_id: "p1", batch_id: "b1" };
+
+  async function getRecord() {
+    const res = (await GET(makeRequest())) as unknown as {
+      _body: {
+        records: { is_teacher_reviewed: boolean; label_validity: string; reviewed_count: number }[];
+        summary: Summary;
+      };
+    };
+    expect(res._body.records).toHaveLength(1);
+    return { record: res._body.records[0], summary: res._body.summary };
+  }
+
+  it("validates a batch when every submission is reviewed and fully scored", async () => {
+    setupMocks([p, p]);
+    const { record, summary } = await getRecord();
+    expect(record.is_teacher_reviewed).toBe(true);
+    expect(record.label_validity).toBe("teacher_reviewed");
+    expect(summary.teacher_reviewed_participants).toBe(1);
+  });
+
+  it("does not validate a batch when only one of two submissions is reviewed", async () => {
+    setupMocks([p, { ...p, review_status: "submitted" }]);
+    const { record, summary } = await getRecord();
+    expect(record.reviewed_count).toBe(1);
+    expect(record.is_teacher_reviewed).toBe(false);
+    expect(record.label_validity).toBe("pilot_only");
+    expect(summary.teacher_reviewed).toBe(0);
+    expect(summary.teacher_reviewed_participants).toBe(0);
+  });
+
+  it("does not validate a batch when a reviewed submission is missing a criterion", async () => {
+    setupMocks([p, { ...p, criteria: CRITERIA.slice(0, 4) }]);
+    const { record } = await getRecord();
+    expect(record.is_teacher_reviewed).toBe(false);
+    expect(record.label_validity).toBe("pilot_only");
   });
 });
